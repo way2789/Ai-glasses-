@@ -1,0 +1,8 @@
+build/
+test/build/
+private/
+_reference_draft/
+*.apk
+!dist/AIGlassCompanion.apk
+.gradle/
+local.properties
