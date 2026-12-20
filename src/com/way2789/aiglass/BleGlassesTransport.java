@@ -14,10 +14,14 @@ import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanResult;
 import android.content.Context;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -29,10 +33,28 @@ public class BleGlassesTransport implements MainActivity.GlassesTransport {
         void onConnectionState(String statusText);
         void onGattDumpReady(String uuidReport);
         void onNotificationReceived(String uuid, String hexData);
+
+        /**
+         * v1.3: photo data received from the glasses. Implementations can forward it straight to
+         * the resident Gemini pipeline (MainActivity.onPhotoReceived).
+         */
+        default void onPhotoReceived(Uri photoUri) {}
     }
 
     private static final long SCAN_TIMEOUT_MS = 10_000L;
     private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+
+    // v1.3 BLE photo receive hook.
+    // Packet framing over a GATT notify/indicate characteristic:
+    //   START : 'A' 'G' 'P' 'H' 0x01 [4-byte big-endian total size]
+    //   DATA  : 'A' 'G' 'P' 'H' 0x02 [chunk bytes...]
+    //   END   : 'A' 'G' 'P' 'H' 0x03
+    // A single packet starting with a JPEG SOI (FF D8 FF) is also accepted as a complete photo.
+    private static final byte[] PHOTO_MAGIC = {'A', 'G', 'P', 'H'};
+    private static final int PHOTO_PKT_START = 0x01;
+    private static final int PHOTO_PKT_DATA = 0x02;
+    private static final int PHOTO_PKT_END = 0x03;
+    private static final int MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 
     private final Context context;
     private final BluetoothAdapter bluetoothAdapter;
@@ -43,6 +65,9 @@ public class BleGlassesTransport implements MainActivity.GlassesTransport {
     private BluetoothGatt currentGatt;
     private BleUiListener uiListener;
     private boolean scanning = false;
+
+    private final ByteArrayOutputStream photoAssembly = new ByteArrayOutputStream();
+    private int photoExpectedBytes = -1;
 
     public BleGlassesTransport(Context context) {
         this.context = context.getApplicationContext();
@@ -254,9 +279,109 @@ public class BleGlassesTransport implements MainActivity.GlassesTransport {
     };
 
     private void emitNotify(String uuid, byte[] data) {
-        if (uiListener == null || data == null) return;
+        if (data == null) return;
+        // v1.3: BLE image packets go to the photo pipeline instead of the hex log.
+        if (handlePhotoPacket(data)) return;
+        if (uiListener == null) return;
         String hex = bytesToHex(data);
         mainHandler.post(() -> uiListener.onNotificationReceived(uuid, hex));
+    }
+
+    /**
+     * Entry point for future glasses audio/photo streams: feed a raw notification packet here.
+     * Photo packets are assembled and delivered through {@link BleUiListener#onPhotoReceived(Uri)}.
+     */
+    public void feedPhotoPacket(byte[] packet) {
+        if (packet == null) return;
+        byte[] copy = packet.clone();
+        mainHandler.post(() -> handlePhotoPacket(copy));
+    }
+
+    /** Returns true when the packet belongs to the photo transfer protocol (handled or accepted). */
+    private boolean handlePhotoPacket(byte[] data) {
+        if (data == null || data.length == 0) return false;
+        // Single complete JPEG packet.
+        if (data.length >= 3 && (data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xD8 && (data[2] & 0xFF) == 0xFF) {
+            return saveAssembledPhoto(data, data.length);
+        }
+        if (data.length < 5) return false;
+        if (data[0] != PHOTO_MAGIC[0] || data[1] != PHOTO_MAGIC[1]
+                || data[2] != PHOTO_MAGIC[2] || data[3] != PHOTO_MAGIC[3]) {
+            return false;
+        }
+        int type = data[4] & 0xFF;
+        if (type == PHOTO_PKT_START) {
+            if (data.length < 9) return true;
+            int total = ((data[5] & 0xFF) << 24) | ((data[6] & 0xFF) << 16)
+                    | ((data[7] & 0xFF) << 8) | (data[8] & 0xFF);
+            if (total <= 0 || total > MAX_PHOTO_BYTES) {
+                resetPhotoAssembly();
+                return true;
+            }
+            photoAssembly.reset();
+            photoExpectedBytes = total;
+            if (data.length > 9) {
+                photoAssembly.write(data, 9, data.length - 9);
+            }
+            return true;
+        }
+        if (type == PHOTO_PKT_DATA) {
+            if (photoExpectedBytes <= 0) return true;
+            int len = data.length - 5;
+            if (photoAssembly.size() + len > MAX_PHOTO_BYTES) {
+                resetPhotoAssembly();
+                return true;
+            }
+            photoAssembly.write(data, 5, len);
+            if (photoAssembly.size() >= photoExpectedBytes) {
+                byte[] all = photoAssembly.toByteArray();
+                int expected = photoExpectedBytes;
+                resetPhotoAssembly();
+                saveAssembledPhoto(all, expected);
+            }
+            return true;
+        }
+        if (type == PHOTO_PKT_END) {
+            if (photoExpectedBytes > 0 && photoAssembly.size() > 0) {
+                byte[] all = photoAssembly.toByteArray();
+                int expected = photoExpectedBytes;
+                resetPhotoAssembly();
+                saveAssembledPhoto(all, expected);
+            } else {
+                resetPhotoAssembly();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void resetPhotoAssembly() {
+        photoAssembly.reset();
+        photoExpectedBytes = -1;
+    }
+
+    private boolean saveAssembledPhoto(byte[] bytes, int length) {
+        try {
+            int len = Math.min(length, bytes.length);
+            if (len <= 0) return false;
+            File dir = ApkFileProvider.glassPhotoDir(context);
+            if (!dir.exists() && !dir.mkdirs()) {
+                notifyStatus("글래스 사진 폴더를 만들 수 없습니다.");
+                return false;
+            }
+            File out = new File(dir, "glass_" + System.currentTimeMillis() + ".jpg");
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                fos.write(bytes, 0, len);
+            }
+            Uri uri = ApkFileProvider.glassPhotoUri(out);
+            if (uiListener != null) {
+                mainHandler.post(() -> uiListener.onPhotoReceived(uri));
+            }
+            return true;
+        } catch (Exception e) {
+            notifyStatus("글래스 사진 저장 실패: " + e.getMessage());
+            return false;
+        }
     }
 
     private String bytesToHex(byte[] bytes) {

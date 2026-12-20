@@ -7,9 +7,18 @@ import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 
+import com.way2789.aiglass.core.VoiceCommandRouter;
+
 import java.util.ArrayList;
 import java.util.Locale;
 
+/**
+ * v1.3 voice command helper.
+ *
+ * Routing lives in the pure-Java {@link VoiceCommandRouter} so it is host-JVM testable.
+ * Recognized speech always becomes a command: anything that does not match a keyword command is
+ * classified as {@link CommandType#GENERAL_GEMINI} and sent verbatim to the resident in-app Gemini.
+ */
 public class VoiceCommandHelper {
 
     public enum CommandType {
@@ -17,7 +26,7 @@ public class VoiceCommandHelper {
         DESCRIBE,
         TRANSLATE,
         RECOGNIZE,
-        UNKNOWN
+        GENERAL_GEMINI
     }
 
     public interface VoiceListener {
@@ -36,6 +45,33 @@ public class VoiceCommandHelper {
         this.listener = listener;
     }
 
+    /** Classify a recognized utterance (used by the voice listener and external audio entry points). */
+    public static CommandType classify(String text) {
+        return fromKind(VoiceCommandRouter.parseKind(text));
+    }
+
+    /** Command payload: REMEMBER -> memo text without keywords, TRANSLATE -> spoken content, else raw. */
+    public static String payloadFor(CommandType type, String text) {
+        if (type == CommandType.REMEMBER) {
+            return VoiceCommandRouter.rememberPayload(text);
+        }
+        if (type == CommandType.TRANSLATE) {
+            return VoiceCommandRouter.translateContent(text);
+        }
+        return text == null ? "" : text.trim();
+    }
+
+    private static CommandType fromKind(VoiceCommandRouter.Kind kind) {
+        switch (kind) {
+            case REMEMBER: return CommandType.REMEMBER;
+            case DESCRIBE: return CommandType.DESCRIBE;
+            case TRANSLATE: return CommandType.TRANSLATE;
+            case RECOGNIZE: return CommandType.RECOGNIZE;
+            case GENERAL_GEMINI:
+            default: return CommandType.GENERAL_GEMINI;
+        }
+    }
+
     public boolean isAvailable() {
         return SpeechRecognizer.isRecognitionAvailable(context);
     }
@@ -45,6 +81,7 @@ public class VoiceCommandHelper {
     }
 
     public void startListening() {
+        if (isListening) return;
         if (!isAvailable()) {
             if (listener != null) {
                 listener.onError("이 기기에서 음성 인식을 사용할 수 없습니다.");
@@ -66,7 +103,8 @@ public class VoiceCommandHelper {
             isListening = true;
             recognizer.startListening(intent);
             if (listener != null) {
-                listener.onListeningState(true, "듣고 있어요... (예: '이 앞에 뭐 있어', '번역해 줘', '기억해 ...')");
+                listener.onListeningState(true,
+                        "듣고 있어요... (예: '이 앞에 뭐 있어', '번역해 줘', '기억해 ...', 또는 자유롭게 질문)");
             }
         } catch (Exception e) {
             isListening = false;
@@ -139,8 +177,8 @@ public class VoiceCommandHelper {
                 return;
             }
             String text = matches.get(0).trim();
-            CommandType type = parseType(text);
-            String payload = extractRememberPayload(text);
+            CommandType type = classify(text);
+            String payload = payloadFor(type, text);
             if (listener != null) {
                 listener.onCommandParsed(type, text, payload);
             }
@@ -149,32 +187,6 @@ public class VoiceCommandHelper {
         @Override public void onPartialResults(Bundle partialResults) {}
         @Override public void onEvent(int eventType, Bundle params) {}
     };
-
-    private CommandType parseType(String text) {
-        if (text.contains("기억해") || text.contains("메모")) {
-            return CommandType.REMEMBER;
-        }
-        if (text.contains("번역")) {
-            return CommandType.TRANSLATE;
-        }
-        if (text.contains("적혀") || text.contains("글자") || text.contains("사물")) {
-            return CommandType.RECOGNIZE;
-        }
-        if (text.contains("앞에") || text.contains("뭐야") || text.contains("설명")) {
-            return CommandType.DESCRIBE;
-        }
-        return CommandType.UNKNOWN;
-    }
-
-    private String extractRememberPayload(String text) {
-        return text.replace("기억해줘", "")
-                .replace("기억해 줘", "")
-                .replace("기억해", "")
-                .replace("메모해줘", "")
-                .replace("메모해 줘", "")
-                .replace("메모", "")
-                .trim();
-    }
 
     private String mapError(int error) {
         switch (error) {

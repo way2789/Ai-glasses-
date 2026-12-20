@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -21,13 +22,17 @@ import com.way2789.aiglass.core.GeminiWebPolicy;
 import org.json.JSONObject;
 
 /**
- * v1.2 in-app Gemini bridge.
+ * v1.3 resident in-app Gemini bridge.
  *
  * Every Gemini action stays inside the app WebView (gemini.google.com):
+ *  - the WebView is always alive/resident (never GONE) and loads at app start;
+ *  - cookies/DOM storage are persisted (CookieManager.flush) so login survives restarts;
  *  - no ACTION_SEND / external Gemini app launch anywhere in the default path;
  *  - non-HTTP(S) schemes (intent://, market://, bard://, ...) are blocked in shouldOverrideUrlLoading;
  *  - prompts are typed into the Gemini web composer and sent with JavaScript;
- *  - a captured photo is auto-attached through onShowFileChooser without opening the system picker.
+ *  - a captured photo is auto-attached through onShowFileChooser without opening the system picker;
+ *  - new Gemini responses are detected with a MutationObserver and pushed to Android through
+ *    @JavascriptInterface("AndroidGeminiBridge") so they can be read aloud with TTS.
  */
 public final class GeminiBridge {
 
@@ -39,12 +44,18 @@ public final class GeminiBridge {
 
     public static final int REQ_WEB_FILE_CHOOSER = 3001;
 
+    /** Called on the UI thread whenever a new stable Gemini response is extracted from the WebView. */
+    public interface ResponseListener {
+        void onGeminiResponse(String text);
+    }
+
     private static final String MOBILE_CHROME_UA =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 "
-                    + "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
+                    + " (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
 
     private static final long PENDING_PROMPT_DELAY_MS = 1200L;
     private static final long AUTO_ATTACH_EXPIRE_MS = 20000L;
+    private static final long OBSERVER_INSTALL_DELAY_MS = 1200L;
 
     private static ValueCallback<Uri[]> pendingFilePathCallback;
     private static Uri pendingAutoAttachUri;
@@ -54,8 +65,30 @@ public final class GeminiBridge {
     private static boolean geminiPageReady;
     private static boolean autoSendHandled;
     private static Activity hostActivity;
+    private static ResponseListener responseListener;
 
     private GeminiBridge() {
+    }
+
+    public static void setResponseListener(ResponseListener listener) {
+        responseListener = listener;
+    }
+
+    /** JS bridge exposed to the Gemini page as window.AndroidGeminiBridge. */
+    private static final class ResponseJsBridge {
+        @JavascriptInterface
+        public void onGeminiResponse(final String text) {
+            final ResponseListener listener = responseListener;
+            if (listener == null || text == null) return;
+            final String trimmed = text.trim();
+            if (trimmed.isEmpty()) return;
+            Activity activity = hostActivity;
+            if (activity != null) {
+                activity.runOnUiThread(() -> listener.onGeminiResponse(trimmed));
+            } else {
+                listener.onGeminiResponse(trimmed);
+            }
+        }
     }
 
     /**
@@ -92,7 +125,7 @@ public final class GeminiBridge {
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     public static void setupGeminiWebView(Activity activity, WebView webView) {
         hostActivity = activity;
         geminiPageReady = false;
@@ -110,10 +143,17 @@ public final class GeminiBridge {
         settings.setUserAgentString(MOBILE_CHROME_UA);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
+        // v1.3: keep the Gemini web session (login cookies) across app restarts.
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setSaveFormData(true);
+        webView.setKeepScreenOn(true);
 
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
         cookieManager.setAcceptThirdPartyCookies(webView, true);
+        cookieManager.flush();
+
+        webView.addJavascriptInterface(new ResponseJsBridge(), "AndroidGeminiBridge");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -133,13 +173,18 @@ public final class GeminiBridge {
                 super.onPageFinished(view, url);
                 currentPageUrl = url;
                 geminiPageReady = GeminiWebPolicy.isGeminiWebUrl(url);
-                if (geminiPageReady && pendingInAppPrompt != null) {
-                    // Gemini's web app renders its composer shortly after onPageFinished.
-                    view.postDelayed(() -> {
-                        if (pendingInAppPrompt != null && GeminiWebPolicy.isGeminiWebUrl(currentPageUrl)) {
-                            dispatchPendingPrompt(view, hostActivity);
-                        }
-                    }, PENDING_PROMPT_DELAY_MS);
+                flushCookies();
+                if (geminiPageReady) {
+                    // Install the response observer once the Gemini app has rendered its shell.
+                    view.postDelayed(() -> installResponseObserver(view), OBSERVER_INSTALL_DELAY_MS);
+                    if (pendingInAppPrompt != null) {
+                        // Gemini's web app renders its composer shortly after onPageFinished.
+                        view.postDelayed(() -> {
+                            if (pendingInAppPrompt != null && GeminiWebPolicy.isGeminiWebUrl(currentPageUrl)) {
+                                dispatchPendingPrompt(view, hostActivity);
+                            }
+                        }, PENDING_PROMPT_DELAY_MS);
+                    }
                 }
             }
         });
@@ -185,7 +230,16 @@ public final class GeminiBridge {
             }
         });
 
+        // v1.3: Gemini loads at app start and stays resident for the whole session.
         webView.loadUrl(GEMINI_WEB_URL);
+    }
+
+    /** Persist the Gemini/Google login cookies to disk (call on page finish and onPause). */
+    public static void flushCookies() {
+        try {
+            CookieManager.getInstance().flush();
+        } catch (Exception ignored) {
+        }
     }
 
     /**
@@ -213,6 +267,9 @@ public final class GeminiBridge {
                 }
             }, AUTO_ATTACH_EXPIRE_MS);
         }
+
+        // Make sure the response observer is installed before we send anything.
+        installResponseObserver(webView);
 
         webView.evaluateJavascript(buildPromptScript(prompt, hasImage), value -> {
             if (value != null && value.contains("no-input") && activity != null) {
@@ -242,6 +299,52 @@ public final class GeminiBridge {
         }
     }
 
+    private static void installResponseObserver(WebView view) {
+        if (view == null) return;
+        view.evaluateJavascript(buildObserverScript(), null);
+    }
+
+    /**
+     * JavaScript: watch the Gemini page for new model responses.
+     * When the latest response text stays unchanged for ~1.4s (streaming finished), push it to
+     * window.AndroidGeminiBridge.onGeminiResponse(text). Existing history at install time is
+     * recorded as the baseline so only newly generated answers are reported.
+     */
+    private static String buildObserverScript() {
+        return "(function(){"
+                + "if(window.__aiglassGeminiObserver){return 'already';}"
+                + "window.__aiglassGeminiObserver=true;"
+                + "var sels=['model-response message-content','model-response .markdown',"
+                + "'.model-response-text','message-content.model-response-text',"
+                + "'response-container .markdown','model-response','div[data-response-index] .markdown'];"
+                + "function visible(el){if(!el){return false;}var r=el.getBoundingClientRect();"
+                + "return r.width>0&&r.height>0;}"
+                + "function currentText(){"
+                + "for(var i=0;i<sels.length;i++){var els=document.querySelectorAll(sels[i]);"
+                + "for(var j=els.length-1;j>=0;j--){var el=els[j];if(!visible(el)){continue;}"
+                + "var t=(el.innerText||el.textContent||'').trim();if(t.length>0){return t;}}}"
+                + "return '';}"
+                + "var lastReported=currentText();"
+                + "var lastSeen=lastReported;"
+                + "var lastChange=Date.now();"
+                + "var lastCheck=0;"
+                + "function check(){"
+                + "var now=Date.now();if(now-lastCheck<400){return;}lastCheck=now;"
+                + "var t=currentText();if(!t){return;}"
+                + "if(t!==lastSeen){lastSeen=t;lastChange=now;return;}"
+                + "if(t===lastReported){return;}"
+                + "if(now-lastChange<1400){return;}"
+                + "lastReported=t;"
+                + "try{if(window.AndroidGeminiBridge&&window.AndroidGeminiBridge.onGeminiResponse){"
+                + "window.AndroidGeminiBridge.onGeminiResponse(t);}}catch(e){}"
+                + "}"
+                + "try{new MutationObserver(function(){check();}).observe(document.body,"
+                + "{subtree:true,childList:true,characterData:true});}catch(e){}"
+                + "setInterval(check,700);"
+                + "return 'observer-installed';"
+                + "})()";
+    }
+
     /** JavaScript: type the prompt into Gemini's composer and (for photos) click upload; text-only sends. */
     private static String buildPromptScript(String prompt, boolean hasImage) {
         String quoted = JSONObject.quote(prompt == null ? "" : prompt);
@@ -250,10 +353,10 @@ public final class GeminiBridge {
                 + "var hasImage=" + (hasImage ? "true" : "false") + ";"
                 + "function visible(el){if(!el)return false;var r=el.getBoundingClientRect();return r.width>0&&r.height>0;}"
                 + "function findInput(){"
-                + "var sels=['rich-textarea .ql-editor','div[contenteditable=\"true\"]','textarea'];"
+                + "var sels=['rich-textarea .ql-editor','div[contenteditable=\\\"true\\\"]','textarea'];"
                 + "for(var i=0;i<sels.length;i++){var els=document.querySelectorAll(sels[i]);"
                 + "for(var j=0;j<els.length;j++){if(visible(els[j]))return els[j];}}"
-                + "var all=document.querySelectorAll('div[contenteditable=\"true\"], textarea');"
+                + "var all=document.querySelectorAll('div[contenteditable=\\\"true\\\"], textarea');"
                 + "return all.length?all[all.length-1]:null;}"
                 + "function typePrompt(el,text){"
                 + "el.focus();"
@@ -271,21 +374,21 @@ public final class GeminiBridge {
                 + "catch(e){el.dispatchEvent(new Event('input',{bubbles:true}));}}"
                 + "el.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true}));}"
                 + "function clickSend(){"
-                + "var sels=['button[aria-label*=\"보내기\"]','button[aria-label*=\"Send\"]','button.send-button','button[aria-label*=\"전송\"]'];"
+                + "var sels=['button[aria-label*=\\\"보내기\\\"]','button[aria-label*=\\\"Send\\\"]','button.send-button','button[aria-label*=\\\"전송\\\"]'];"
                 + "for(var i=0;i<sels.length;i++){var ns=document.querySelectorAll(sels[i]);"
                 + "for(var j=0;j<ns.length;j++){var b=ns[j];"
                 + "if(visible(b)&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){b.click();return true;}}}"
                 + "return false;}"
                 + "function clickUpload(){"
-                + "var ins=document.querySelectorAll('input[type=\"file\"]');"
+                + "var ins=document.querySelectorAll('input[type=\\\"file\\\"]');"
                 + "for(var i=0;i<ins.length;i++){var acc=(ins[i].getAttribute('accept')||'').toLowerCase();"
                 + "var lbl=(ins[i].getAttribute('aria-label')||'').toLowerCase();"
                 + "if(acc.indexOf('image')>=0||lbl.indexOf('upload')>=0||lbl.indexOf('업로드')>=0||lbl.indexOf('이미지')>=0){ins[i].click();return 'input';}}"
                 + "if(ins.length){ins[0].click();return 'input';}"
-                + "var sels=['button[aria-label*=\"업로드\"]','button[aria-label*=\"upload\"]','button[aria-label*=\"Upload\"]','button[aria-label*=\"추가\"]','button[aria-label*=\"Add\"]','button[aria-label*=\"이미지\"]','button[aria-label*=\"Image\"]'];"
+                + "var sels=['button[aria-label*=\\\"업로드\\\"]','button[aria-label*=\\\"upload\\\"]','button[aria-label*=\\\"Upload\\\"]','button[aria-label*=\\\"추가\\\"]','button[aria-label*=\\\"Add\\\"]','button[aria-label*=\\\"이미지\\\"]','button[aria-label*=\\\"Image\\\"]'];"
                 + "for(var k=0;k<sels.length;k++){var b=document.querySelector(sels[k]);"
                 + "if(b&&visible(b)){b.click();"
-                + "setTimeout(function(){var items=document.querySelectorAll('[role=\"menuitem\"], button, li');"
+                + "setTimeout(function(){var items=document.querySelectorAll('[role=\\\"menuitem\\\"], button, li');"
                 + "for(var m=0;m<items.length;m++){var t=((items[m].textContent||'')+' '+(items[m].getAttribute('aria-label')||'')).toLowerCase();"
                 + "if(t.indexOf('업로드')>=0||t.indexOf('upload')>=0){items[m].click();return;}}},600);"
                 + "return 'button';}}"
@@ -302,11 +405,11 @@ public final class GeminiBridge {
     /** JavaScript: click Gemini's send button if the composer has text and the button is enabled. */
     private static String buildSendScript() {
         return "(function(){"
-                + "var ed=document.querySelector('rich-textarea .ql-editor')||document.querySelector('div[contenteditable=\"true\"]')||document.querySelector('textarea');"
+                + "var ed=document.querySelector('rich-textarea .ql-editor')||document.querySelector('div[contenteditable=\\\"true\\\"]')||document.querySelector('textarea');"
                 + "if(!ed)return 'no-input';"
                 + "var txt=(ed.tagName==='TEXTAREA'?ed.value:ed.textContent)||'';"
                 + "if(!txt.trim())return 'empty';"
-                + "var sels=['button[aria-label*=\"보내기\"]','button[aria-label*=\"Send\"]','button.send-button','button[aria-label*=\"전송\"]'];"
+                + "var sels=['button[aria-label*=\\\"보내기\\\"]','button[aria-label*=\\\"Send\\\"]','button.send-button','button[aria-label*=\\\"전송\\\"]'];"
                 + "for(var i=0;i<sels.length;i++){var ns=document.querySelectorAll(sels[i]);"
                 + "for(var j=0;j<ns.length;j++){var b=ns[j];var r=b.getBoundingClientRect();"
                 + "if(r.width>0&&r.height>0&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){b.click();return 'sent';}}}"
@@ -346,6 +449,7 @@ public final class GeminiBridge {
         currentPageUrl = null;
         geminiPageReady = false;
         hostActivity = null;
+        responseListener = null;
     }
 
     private static void copyPromptToClipboard(Context context, String prompt) {
