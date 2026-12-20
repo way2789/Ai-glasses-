@@ -26,6 +26,7 @@ public class VoiceCommandHelper {
         DESCRIBE,
         TRANSLATE,
         RECOGNIZE,
+        ROUTINE,
         GENERAL_GEMINI
     }
 
@@ -50,13 +51,16 @@ public class VoiceCommandHelper {
         return fromKind(VoiceCommandRouter.parseKind(text));
     }
 
-    /** Command payload: REMEMBER -> memo text without keywords, TRANSLATE -> spoken content, else raw. */
+    /** Command payload: REMEMBER -> memo text without keywords, TRANSLATE -> spoken content, ROUTINE -> routine name query, else raw. */
     public static String payloadFor(CommandType type, String text) {
         if (type == CommandType.REMEMBER) {
             return VoiceCommandRouter.rememberPayload(text);
         }
         if (type == CommandType.TRANSLATE) {
             return VoiceCommandRouter.translateContent(text);
+        }
+        if (type == CommandType.ROUTINE) {
+            return VoiceCommandRouter.routineQuery(text);
         }
         return text == null ? "" : text.trim();
     }
@@ -67,6 +71,7 @@ public class VoiceCommandHelper {
             case DESCRIBE: return CommandType.DESCRIBE;
             case TRANSLATE: return CommandType.TRANSLATE;
             case RECOGNIZE: return CommandType.RECOGNIZE;
+            case ROUTINE: return CommandType.ROUTINE;
             case GENERAL_GEMINI:
             default: return CommandType.GENERAL_GEMINI;
         }
@@ -104,7 +109,7 @@ public class VoiceCommandHelper {
             recognizer.startListening(intent);
             if (listener != null) {
                 listener.onListeningState(true,
-                        "듣고 있어요... (예: '이 앞에 뭐 있어', '번역해 줘', '기억해 ...', 또는 자유롭게 질문)");
+                        "듣고 있어요... (예: '이 앞에 뭐 있어', '번역해 줘', '기억해 ...', '루틴 아침 브리핑 실행', 또는 자유롭게 질문)");
             }
         } catch (Exception e) {
             isListening = false;

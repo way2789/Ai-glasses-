@@ -1,10 +1,25 @@
 # AI Glass Companion (`com.way2789.aiglass`)
 
-중국산 AI 글래스 연동 안드로이드 컴패니언 앱 (`v1.3`, `versionCode 4`).
+중국산 AI 글래스 연동 안드로이드 컴패니언 앱 (`v1.4`, `versionCode 5`).
 Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리나 Gemini API 키 없이 순수 Android SDK로 동작합니다.
 
 - **APK 다운로드**: [`dist/AIGlassCompanion.apk`](https://github.com/way2789/Ai-glasses-/raw/main/dist/AIGlassCompanion.apk)
 - **버전 정보(앱 내 업데이트 확인용)**: [`dist/version.json`](https://raw.githubusercontent.com/way2789/Ai-glasses-/main/dist/version.json)
+
+## v1.4 변경사항 — 루틴(자동 실행) 기능
+- **루틴 저장소 (`RoutineStore` + `core/RoutineLogic`)**: `filesDir/routines.json`에 루틴을 저장합니다. 각 루틴은 `id`, `title`, `triggerType`(`TIME` | `ON_BLE_CONNECT` | `ON_APP_START` | `MANUAL`), `hour`/`minute`, `actionType`(`GEMINI_PROMPT` | `MEMORY_SUMMARY` | `MODE_PRESET` | `TTS_SAY`), `actionPayload`, `enabled`, `lastRunDate`를 가집니다. 최초 1회 아래 샘플 3종이 자동 시드됩니다(설치 직후 이미 지난 시각의 TIME 루틴은 오늘 실행된 것으로 표시해 내일부터 정상 실행).
+  1. `아침 브리핑` — 매일 07:30 · `GEMINI_PROMPT` · "오늘 날씨랑 중요한 일 짧게 브리핑해 줘"
+  2. `글래스 연결 시 자동 번역+음성대기` — `ON_BLE_CONNECT` · `MODE_PRESET` · `VOICE_ON|PHOTO_TRANSLATE`
+  3. `오늘 기억 요약` — 매일 22:00 · `MEMORY_SUMMARY`
+- **루틴 탭 UI**: 하단 탭 바의 `루틴`(및 상주 퀵 독의 `루틴`) 버튼으로 여는 리퀴드 글래스 오버레이 `tabRoutine`. 루틴 이름 · 트리거 스피너(매일 지정 시각 / 글래스 연결 시 / 앱 시작 시 / 수동 실행) · 시각 버튼(`TimePickerDialog`, `HH:MM`) · 동작 스피너(Gemini 질문/실행 / 오늘 기억 읽어주기 / 음성대기·사진모드 켜기 / TTS 안내) · 실행 내용 · `루틴 추가` 버튼으로 등록하고, 목록(`lvRoutines`)에서 **탭 = 즉시 실행**, **길게 누르기 = 켜기/끄기 · 삭제** 다이얼로그를 엽니다.
+- **자동 실행 엔진 (`MainActivity` + `RoutineScheduler` + `RoutineReceiver`)**:
+  - `TIME`: `AlarmManager`(가능하면 `setExactAndAllowWhileIdle`, 권한이 없으면 `setAndAllowWhileIdle`) 1회성 알람을 다음 예약 시각에 맞춰 등록하고, 앱이 포그라운드일 때는 1분 주기 `Handler` 체크가 정시에 바로 실행합니다. 앱을 꺼 둔 사이 지난 미실행 `TIME` 루틴은 다음 앱 실행 직후 따라 실행됩니다. 같은 날(`YYYY-MM-DD`) 이미 실행된 `TIME` 루틴은 `lastRunDate`로 중복 실행을 막습니다.
+  - `ON_APP_START`: 앱 시작 직후 활성 루틴 자동 실행. `ON_BLE_CONNECT`: BLE 글래스 연결 성공(`onConnectionState` "연결됨") 시 활성 루틴 자동 실행.
+  - 앱이 꺼져 있을 때 알람이 울리면 `RoutineReceiver`가 알림(채널 `aiglass_routines`)을 띄우고, 알림을 누르면 해당 루틴이 실행됩니다. 부팅/앱 업데이트 후에는 알람을 자동 재등록합니다.
+  - `MODE_PRESET`는 `VOICE_ON|PHOTO_TRANSLATE` 같은 파이프(`|`) 구분 모드값을 해석해 상주 바의 `음성 대기` / `사진 자동` / `응답 읽기` 토글에 적용합니다.
+- **음성 명령 연동 (`VoiceCommandRouter` / `VoiceCommandHelper`)**: `"루틴 <이름> 실행"`, `"루틴 <이름>"`, `"<루틴이름> 실행"` 발화를 `ROUTINE` 명령으로 분류해 제목이 일치하는 활성 루틴을 즉시 실행합니다. 일치하는 루틴이 없으면 기존처럼 상주 Gemini로 발화를 그대로 전달하므로 `REMEMBER` / `TRANSLATE` / `DESCRIBE` / `RECOGNIZE` / `GENERAL_GEMINI` 분류에는 영향이 없습니다.
+- **권한**: `POST_NOTIFICATIONS`(Android 13+), `RECEIVE_BOOT_COMPLETED`, `SCHEDULE_EXACT_ALARM`를 매니페스트에 추가했습니다.
+- **버전**: `versionCode 5`, `versionName 1.4`.
 
 ## v1.3 변경사항 — Gemini 상주 · 음성/사진 자동 연동
 - **앱 내 Gemini 상주**: `webGemini`가 앱 실행 내내 항상 살아있는 메인 레이어로 상주합니다(앱 시작과 동시에 로딩, 어떤 탭에서도 `GONE`으로 만들지 않음). 홈·기억·BLE는 WebView 위에 덮이는 오버레이이고, 하단의 **리퀴드 글래스 상주 퀵 독**(사진 · 음성 · 번역 · 앞 설명 · 글자 인식 · 기억 · BLE)으로 어디서든 바로 실행하거나 전환합니다. `CookieManager.flush()` + DOM storage/캐시 유지로 로그인 세션이 재실행 후에도 남으며, `onPause`에서도 `pauseTimers()`를 호출하지 않습니다.
@@ -31,7 +46,8 @@ Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리�
    - **홈(오버레이)**: 캡처 미리보기, 사진 촬영·동영상 녹화·음성 녹음(AAC `.m4a`), 핸즈프리 음성 명령(`SpeechRecognizer` + `TTS`), 인앱 Gemini 즉시 분석 버튼
    - **기억(오버레이)**: 온디바이스 `MemoryStore` (`memories.json`) — 메모/음성 기억 저장, 실시간 검색, 탭 시 TTS 읽어주기, 길게 눌러 삭제
    - **BLE(오버레이)**: `BleGlassesTransport` — 주변 BLE 글래스 스캔(10초), GATT 서비스/캐릭터리스틱 UUID 전체 덤프 및 복사, CCCD `0x2902` Notify/Indicate 구독, `writeCommand` 패킷 전송, BLE 이미지 패킷 수신 훅(`onPhotoReceived`), `BluetoothAudioRouter` HFP/BLE 통화 오디오 라우팅
-   - **상주 바**: 리퀴드 글래스 퀵 독(사진·음성·번역·앞 설명·글자 인식·기억·BLE) + `음성 대기` / `사진 자동` / `응답 읽기` 토글
+   - **루틴(오버레이, v1.4)**: `RoutineStore` + `core/RoutineLogic` — 매일 지정 시각 · 글래스 연결 시 · 앱 시작 시 · 수동 실행 트리거와 Gemini 질문 / 기억 요약 / 모드 프리셋 / TTS 안내 동작을 조합한 루틴 등록·목록·즉시 실행·켜기/끄기·삭제, `AlarmManager` + 포그라운드 1분 체크 + 알림 폴백
+   - **상주 바**: 리퀴드 글래스 퀵 독(사진·음성·번역·앞 설명·글자 인식·기억·BLE·루틴) + `음성 대기` / `사진 자동` / `응답 읽기` 토글
 2. **Gemini 연동 (API 키 없음, 전부 앱 안에서 해결)**
    - 상주 Gemini WebView에 프롬프트 자동 입력 + 사진 자동 첨부 + 전송 (외부 Gemini 앱/브라우저로 나가지 않음)
    - 프롬프트는 클립보드에도 복사되어 실패 시 수동 붙여넣기 가능
@@ -42,8 +58,9 @@ Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리�
 ## 빌드 방법 (Gradle 없음)
 ```bash
 cd work/ai-glass-companion
-bash test/run_tests.sh       # 순수 Java 코어 테스트 (GeminiWebPolicy, VoiceCommandRouter, PhotoAutoPolicy, ResponseTextPolicy)
+bash test/run_tests.sh       # 순수 Java 코어 테스트 (GeminiWebPolicy, VoiceCommandRouter, PhotoAutoPolicy, ResponseTextPolicy, RoutineLogic)
 bash build.sh                 # dist/AIGlassCompanion.apk 생성 및 서명 + downloads/AIGlassCompanion.apk 복사
 ```
 - 툴체인: `/workspace/.local/apkbuild` (JDK 17, Android SDK 34, `aapt2` / `javac` / `d8` / `zipalign` / `apksigner`)
+- `test/support/org/json`은 호스트 JVM 테스트용 `org.json` 최소 셰임입니다(앱 APK에는 패키징되지 않고 Android 내장 `org.json`을 사용).
 - `private/signing.keystore`는 `.gitignore`로 제외됩니다.

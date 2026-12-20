@@ -3,6 +3,7 @@ package com.way2789.aiglass;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.TimePickerDialog;
 import android.bluetooth.BluetoothDevice;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -24,20 +25,24 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
 import android.webkit.WebView;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.ListView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import com.way2789.aiglass.core.PhotoAutoPolicy;
 import com.way2789.aiglass.core.ResponseTextPolicy;
+import com.way2789.aiglass.core.RoutineLogic;
 import com.way2789.aiglass.core.VoiceCommandRouter;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
 
@@ -67,6 +72,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private static final int TAB_GEMINI = 1;
     private static final int TAB_MEMORY = 2;
     private static final int TAB_BLE = 3;
+    private static final int TAB_ROUTINE = 4;
+
+    // v1.4: 앱이 화면에 떠 있는 동안 1분 주기로 TIME 루틴을 확인한다.
+    private static final long ROUTINE_CHECK_INTERVAL_MS = 60_000L;
 
     private static final String PREFS = "aiglass_prefs";
     private static final String KEY_VOICE_STANDBY = "voice_standby";
@@ -80,10 +89,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private ImageView ivPreview;
     private Button btnCheckUpdate;
 
-    private View tabHome, tabGeminiWeb, tabMemory, tabBle;
-    private Button navHome, navWeb, navMemory, navBle;
+    private View tabHome, tabGeminiWeb, tabMemory, tabBle, tabRoutine;
+    private Button navHome, navWeb, navMemory, navBle, navRoutine;
     private Button btnDockPhoto, btnDockVoice, btnDockTranslate, btnDockDescribe, btnDockRecognize,
-            btnDockMemory, btnDockBle;
+            btnDockMemory, btnDockBle, btnDockRoutine;
     private Button btnVoiceStandby, btnPhotoAutoMode, btnTtsRead;
 
     private WebView webGemini;
@@ -97,6 +106,18 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private ArrayAdapter<String> bleAdapter;
     private final List<BluetoothDevice> bleDevices = new ArrayList<>();
     private final List<String> bleLabels = new ArrayList<>();
+
+    // v1.4: routines
+    private RoutineStore routineStore;
+    private EditText etRoutineTitle, etRoutinePayload;
+    private Spinner spRoutineTrigger, spRoutineAction;
+    private Button btnRoutineTime, btnAddRoutine;
+    private ArrayAdapter<RoutineLogic.RoutineItem> routineAdapter;
+    private final List<RoutineLogic.RoutineItem> currentRoutines = new ArrayList<>();
+    private int routineHour = 7;
+    private int routineMinute = 30;
+    private Runnable routineTickRunnable;
+    private static volatile MainActivity activeInstance;
 
     private GlassesTransport activeTransport;
     private BleGlassesTransport bleTransport;
@@ -152,6 +173,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         setupResidentBar();
         setupMemoryTab();
         setupBleTab();
+        setupRoutineTab();
         setupUpdateUi();
 
         // v1.3: 응답 자동 TTS 읽기 콜백 + 상주 Gemini WebView(앱 시작과 동시에 로딩, GONE 없음)
@@ -169,6 +191,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         if (voiceStandbyEnabled) {
             maybeResumeStandby(1200);
         }
+
+        // v1.4: 앱 시작 트리거 루틴 + 알림으로 들어온 경우 해당 루틴 실행 (TTS 초기화 후)
+        mainHandler.postDelayed(() -> runEventRoutines(RoutineLogic.Trigger.ON_APP_START, "앱 시작"), 1800);
+        mainHandler.postDelayed(() -> handleRoutineIntent(getIntent()), 2200);
     }
 
     private void bindViews() {
@@ -181,11 +207,13 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         tabGeminiWeb = findViewById(R.id.tabGeminiWeb);
         tabMemory = findViewById(R.id.tabMemory);
         tabBle = findViewById(R.id.tabBle);
+        tabRoutine = findViewById(R.id.tabRoutine);
 
         navHome = findViewById(R.id.navHome);
         navWeb = findViewById(R.id.navWeb);
         navMemory = findViewById(R.id.navMemory);
         navBle = findViewById(R.id.navBle);
+        navRoutine = findViewById(R.id.navRoutine);
 
         webGemini = findViewById(R.id.webGemini);
         etMemoryInput = findViewById(R.id.etMemoryInput);
@@ -202,19 +230,24 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             refreshMemoryList(etMemorySearch.getText().toString());
         });
         navBle.setOnClickListener(v -> switchTab(TAB_BLE));
+        navRoutine.setOnClickListener(v -> {
+            switchTab(TAB_ROUTINE);
+            refreshRoutineList();
+        });
     }
 
     /**
      * v1.3: tabGeminiWeb(상주 Gemini WebView)는 어떤 탭에서도 GONE으로 만들지 않는다.
-     * 홈/기억/BLE는 WebView 위에 덮이는 오버레이일 뿐이라 WebView는 계속 살아서 로딩·응답한다.
+     * 홈/기억/BLE/루틴은 WebView 위에 덮이는 오버레이일 뿐이라 WebView는 계속 살아서 로딩·응답한다.
      */
     private void switchTab(int index) {
         tabGeminiWeb.setVisibility(View.VISIBLE);
         tabHome.setVisibility(index == TAB_HOME ? View.VISIBLE : View.GONE);
         tabMemory.setVisibility(index == TAB_MEMORY ? View.VISIBLE : View.GONE);
         tabBle.setVisibility(index == TAB_BLE ? View.VISIBLE : View.GONE);
+        tabRoutine.setVisibility(index == TAB_ROUTINE ? View.VISIBLE : View.GONE);
 
-        Button[] buttons = {navHome, navWeb, navMemory, navBle};
+        Button[] buttons = {navHome, navWeb, navMemory, navBle, navRoutine};
         for (int i = 0; i < buttons.length; i++) {
             buttons[i].setBackgroundResource(i == index
                     ? R.drawable.bg_glass_capsule_accent : android.R.color.transparent);
@@ -293,6 +326,18 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             case RECOGNIZE:
                 runPromptWithPhoto(GeminiBridge.PROMPT_RECOGNIZE);
                 break;
+            case ROUTINE: {
+                // v1.4: "루틴 ..." / "... 실행" → 제목이 일치하는 활성 루틴을 즉시 실행
+                RoutineLogic.RoutineItem match = RoutineLogic.findByVoiceCommand(routineStore.loadAll(), safeRaw);
+                if (match != null) {
+                    executeRoutine(match, "음성 명령");
+                    Toast.makeText(this, "루틴 실행: " + match.title, Toast.LENGTH_SHORT).show();
+                } else {
+                    logAction("일치하는 루틴이 없어 상주 Gemini로 전달합니다: " + shorten(safeRaw, 40));
+                    sendPromptToInAppGemini(null, VoiceCommandRouter.generalPrompt(safeRaw));
+                }
+                break;
+            }
             case GENERAL_GEMINI:
             default: {
                 // 인식된 자유 발화 전체를 버리지 않고 상주 Gemini로 그대로 자동 전송한다.
@@ -350,6 +395,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         btnDockRecognize = findViewById(R.id.btnDockRecognize);
         btnDockMemory = findViewById(R.id.btnDockMemory);
         btnDockBle = findViewById(R.id.btnDockBle);
+        btnDockRoutine = findViewById(R.id.btnDockRoutine);
 
         btnDockPhoto.setOnClickListener(v -> capturePhoto());
         btnDockVoice.setOnClickListener(v -> toggleVoiceListening());
@@ -361,6 +407,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             refreshMemoryList(etMemorySearch.getText().toString());
         });
         btnDockBle.setOnClickListener(v -> switchTab(TAB_BLE));
+        btnDockRoutine.setOnClickListener(v -> {
+            switchTab(TAB_ROUTINE);
+            refreshRoutineList();
+        });
 
         btnVoiceStandby.setOnClickListener(v -> setVoiceStandby(!voiceStandbyEnabled));
         btnPhotoAutoMode.setOnClickListener(v -> {
@@ -549,6 +599,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             @Override
             public void onConnectionState(String statusText) {
                 tvTransportStatus.setText("BLE: " + statusText);
+                // v1.4: 글래스(BLE) 연결 성공 시 ON_BLE_CONNECT 루틴 자동 실행
+                if (statusText != null && statusText.startsWith("연결됨")) {
+                    mainHandler.postDelayed(() -> runEventRoutines(RoutineLogic.Trigger.ON_BLE_CONNECT, "글래스 연결"), 300);
+                }
             }
 
             @Override
@@ -589,6 +643,356 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 Toast.makeText(this, "GATT UUID 리포트를 복사했습니다.", Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    // ------------------------------------------------------------------ 루틴 (v1.4)
+
+    private void setupRoutineTab() {
+        routineStore = new RoutineStore(this);
+        etRoutineTitle = findViewById(R.id.etRoutineTitle);
+        etRoutinePayload = findViewById(R.id.etRoutinePayload);
+        spRoutineTrigger = findViewById(R.id.spRoutineTrigger);
+        spRoutineAction = findViewById(R.id.spRoutineAction);
+        btnRoutineTime = findViewById(R.id.btnRoutineTime);
+        btnAddRoutine = findViewById(R.id.btnAddRoutine);
+        ListView lvRoutines = findViewById(R.id.lvRoutines);
+
+        RoutineLogic.Trigger[] triggers = RoutineLogic.Trigger.values();
+        String[] triggerLabels = new String[triggers.length];
+        for (int i = 0; i < triggers.length; i++) triggerLabels[i] = triggers[i].label();
+        ArrayAdapter<String> triggerAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, triggerLabels);
+        triggerAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spRoutineTrigger.setAdapter(triggerAdapter);
+        spRoutineTrigger.setSelection(0);
+
+        RoutineLogic.Action[] actions = RoutineLogic.Action.values();
+        String[] actionLabels = new String[actions.length];
+        for (int i = 0; i < actions.length; i++) actionLabels[i] = actions[i].label();
+        ArrayAdapter<String> actionAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, actionLabels);
+        actionAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spRoutineAction.setAdapter(actionAdapter);
+        spRoutineAction.setSelection(0);
+
+        updateRoutineTimeButton();
+        updatePayloadHint(selectedAction());
+
+        btnRoutineTime.setOnClickListener(v -> new TimePickerDialog(this,
+                (view, hourOfDay, minute) -> {
+                    routineHour = hourOfDay;
+                    routineMinute = minute;
+                    updateRoutineTimeButton();
+                }, routineHour, routineMinute, true).show());
+
+        spRoutineTrigger.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                updateRoutineTimeButton();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {
+                updateRoutineTimeButton();
+            }
+        });
+
+        spRoutineAction.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                updatePayloadHint(selectedAction());
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        btnAddRoutine.setOnClickListener(v -> addRoutineFromForm());
+
+        routineAdapter = new ArrayAdapter<>(this, R.layout.item_glass_list, android.R.id.text1, currentRoutines);
+        lvRoutines.setAdapter(routineAdapter);
+
+        lvRoutines.setOnItemClickListener((parent, view, position, id) -> {
+            if (position >= 0 && position < currentRoutines.size()) {
+                // 항목 탭: 즉시 실행
+                executeRoutine(currentRoutines.get(position), "목록 탭");
+            }
+        });
+
+        lvRoutines.setOnItemLongClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= currentRoutines.size()) return true;
+            RoutineLogic.RoutineItem item = currentRoutines.get(position);
+            String toggleLabel = item.enabled ? "끄기" : "켜기";
+            new AlertDialog.Builder(this)
+                    .setTitle(item.title)
+                    .setItems(new String[]{toggleLabel, "삭제"}, (dialog, which) -> {
+                        if (which == 0) {
+                            boolean nowEnabled = routineStore.toggle(item.id);
+                            refreshRoutineList();
+                            RoutineScheduler.rescheduleAll(MainActivity.this, routineStore.loadAll());
+                            Toast.makeText(MainActivity.this,
+                                    item.title + " " + (nowEnabled ? "켜짐" : "꺼짐"), Toast.LENGTH_SHORT).show();
+                        } else {
+                            routineStore.deleteById(item.id);
+                            refreshRoutineList();
+                            RoutineScheduler.rescheduleAll(MainActivity.this, routineStore.loadAll());
+                            Toast.makeText(MainActivity.this, "루틴 삭제: " + item.title, Toast.LENGTH_SHORT).show();
+                        }
+                    })
+                    .show();
+            return true;
+        });
+
+        refreshRoutineList();
+        RoutineScheduler.rescheduleAll(this, routineStore.loadAll());
+    }
+
+    private RoutineLogic.Trigger selectedTrigger() {
+        int pos = spRoutineTrigger == null ? 0 : spRoutineTrigger.getSelectedItemPosition();
+        RoutineLogic.Trigger[] values = RoutineLogic.Trigger.values();
+        return (pos >= 0 && pos < values.length) ? values[pos] : RoutineLogic.Trigger.TIME;
+    }
+
+    private RoutineLogic.Action selectedAction() {
+        int pos = spRoutineAction == null ? 0 : spRoutineAction.getSelectedItemPosition();
+        RoutineLogic.Action[] values = RoutineLogic.Action.values();
+        return (pos >= 0 && pos < values.length) ? values[pos] : RoutineLogic.Action.GEMINI_PROMPT;
+    }
+
+    private void updateRoutineTimeButton() {
+        if (btnRoutineTime == null) return;
+        if (selectedTrigger() == RoutineLogic.Trigger.TIME) {
+            btnRoutineTime.setText("매일 " + RoutineLogic.formatTime(routineHour, routineMinute));
+            btnRoutineTime.setEnabled(true);
+            btnRoutineTime.setAlpha(1f);
+        } else {
+            btnRoutineTime.setText("시각 없음");
+            btnRoutineTime.setEnabled(false);
+            btnRoutineTime.setAlpha(0.5f);
+        }
+    }
+
+    private void updatePayloadHint(RoutineLogic.Action action) {
+        if (etRoutinePayload == null) return;
+        switch (action) {
+            case GEMINI_PROMPT:
+                etRoutinePayload.setHint("Gemini에 보낼 질문 (예: 오늘 날씨랑 중요한 일 짧게 브리핑해 줘)");
+                break;
+            case MEMORY_SUMMARY:
+                etRoutinePayload.setHint("비워 두면 오늘 기억을 요약해 읽어줍니다");
+                break;
+            case MODE_PRESET:
+                etRoutinePayload.setHint("모드값 (기본: " + RoutineLogic.DEFAULT_MODE_PRESET + ")");
+                break;
+            case TTS_SAY:
+            default:
+                etRoutinePayload.setHint("TTS로 읽을 안내 문구");
+                break;
+        }
+    }
+
+    private void addRoutineFromForm() {
+        String title = etRoutineTitle.getText().toString().trim();
+        if (title.isEmpty()) {
+            Toast.makeText(this, "루틴 이름을 입력하세요.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        RoutineLogic.Trigger trigger = selectedTrigger();
+        RoutineLogic.Action action = selectedAction();
+        String payload = etRoutinePayload.getText().toString().trim();
+        if (payload.isEmpty()) payload = RoutineLogic.defaultActionPayload(action);
+        if (payload.isEmpty() && action == RoutineLogic.Action.GEMINI_PROMPT) {
+            Toast.makeText(this, "Gemini에 보낼 질문을 입력하세요.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (payload.isEmpty() && action == RoutineLogic.Action.TTS_SAY) {
+            Toast.makeText(this, "TTS로 읽을 문구를 입력하세요.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        RoutineLogic.RoutineItem item = new RoutineLogic.RoutineItem();
+        item.title = title;
+        item.triggerType = trigger.name();
+        item.hour = routineHour;
+        item.minute = routineMinute;
+        item.actionType = action.name();
+        item.actionPayload = payload;
+        item.enabled = true;
+        item.lastRunDate = "";
+        if (trigger == RoutineLogic.Trigger.TIME) {
+            // 이미 지난 시각으로 등록한 루틴은 예약 시각에 바로 울리지 않고 내일부터 실행한다.
+            Calendar now = Calendar.getInstance();
+            String today = RoutineLogic.todayKey(now.getTimeInMillis());
+            int nowMinutes = RoutineLogic.minutesOfDay(now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE));
+            if (RoutineLogic.minutesOfDay(routineHour, routineMinute) <= nowMinutes) {
+                item.lastRunDate = today;
+            }
+        }
+
+        RoutineLogic.RoutineItem added = routineStore.add(item);
+        refreshRoutineList();
+        RoutineScheduler.rescheduleAll(this, routineStore.loadAll());
+        etRoutineTitle.setText("");
+        etRoutinePayload.setText("");
+        Toast.makeText(this, "루틴 추가: " + added.title, Toast.LENGTH_SHORT).show();
+        logAction("루틴 추가: " + added.title + " (" + trigger.label() + " · " + action.label() + ")");
+    }
+
+    private void refreshRoutineList() {
+        if (routineStore == null || routineAdapter == null) return;
+        currentRoutines.clear();
+        currentRoutines.addAll(routineStore.loadAll());
+        routineAdapter.notifyDataSetChanged();
+    }
+
+    /** 루틴 1개를 지금 실행한다(탭·음성 명령·이벤트 트리거·예약 시각 공용). */
+    private void executeRoutine(RoutineLogic.RoutineItem item, String source) {
+        if (item == null) return;
+        logAction("루틴 실행: " + item.title + " (" + source + ")");
+        RoutineLogic.Action action = item.action();
+        String payload = item.actionPayload == null ? "" : item.actionPayload.trim();
+
+        switch (action) {
+            case GEMINI_PROMPT: {
+                String prompt = payload.isEmpty() ? item.title : payload;
+                sendPromptToInAppGemini(null, prompt);
+                break;
+            }
+            case MEMORY_SUMMARY: {
+                List<MemoryStore.MemoryItem> all = memoryStore.search("");
+                String today = RoutineLogic.todayKey(System.currentTimeMillis());
+                List<String> todayTexts = new ArrayList<>();
+                List<String> recentTexts = new ArrayList<>();
+                for (MemoryStore.MemoryItem m : all) {
+                    if (recentTexts.size() < 3) recentTexts.add(m.text);
+                    if (RoutineLogic.todayKey(m.createdAt).equals(today)) todayTexts.add(m.text);
+                }
+                String summary = RoutineLogic.buildMemorySummary(todayTexts, recentTexts);
+                logAction("루틴 기억 요약: " + shorten(summary, 60));
+                speak(summary);
+                break;
+            }
+            case MODE_PRESET: {
+                String preset = payload.isEmpty() ? RoutineLogic.DEFAULT_MODE_PRESET : payload;
+                String applied = applyModePreset(preset);
+                logAction("루틴 모드 적용: " + applied);
+                speak("루틴 모드를 적용했습니다. " + applied);
+                break;
+            }
+            case TTS_SAY:
+            default: {
+                String text = payload.isEmpty() ? item.title : payload;
+                logAction("루틴 TTS 안내: " + shorten(text, 60));
+                speak(text);
+                break;
+            }
+        }
+
+        routineStore.markExecutedToday(item.id, RoutineLogic.todayKey(System.currentTimeMillis()));
+        refreshRoutineList();
+    }
+
+    /** "VOICE_ON|PHOTO_TRANSLATE" 같은 모드값을 상주 바 토글에 반영한다. */
+    private String applyModePreset(String payload) {
+        for (String token : RoutineLogic.parsePresetTokens(payload)) {
+            switch (token) {
+                case "VOICE_ON":
+                    if (!voiceStandbyEnabled) setVoiceStandby(true);
+                    break;
+                case "VOICE_OFF":
+                    if (voiceStandbyEnabled) setVoiceStandby(false);
+                    break;
+                case "PHOTO_TRANSLATE":
+                    photoAutoMode = PhotoAutoPolicy.Mode.AUTO_TRANSLATE;
+                    prefs.edit().putString(KEY_PHOTO_AUTO_MODE, photoAutoMode.name()).apply();
+                    break;
+                case "PHOTO_DESCRIBE":
+                    photoAutoMode = PhotoAutoPolicy.Mode.AUTO_DESCRIBE;
+                    prefs.edit().putString(KEY_PHOTO_AUTO_MODE, photoAutoMode.name()).apply();
+                    break;
+                case "PHOTO_OFF":
+                    photoAutoMode = PhotoAutoPolicy.Mode.OFF;
+                    prefs.edit().putString(KEY_PHOTO_AUTO_MODE, photoAutoMode.name()).apply();
+                    break;
+                case "TTS_ON":
+                    ttsReadEnabled = true;
+                    prefs.edit().putBoolean(KEY_TTS_READ, true).apply();
+                    break;
+                case "TTS_OFF":
+                    ttsReadEnabled = false;
+                    prefs.edit().putBoolean(KEY_TTS_READ, false).apply();
+                    break;
+                default:
+                    break;
+            }
+        }
+        updateResidentUi();
+        return RoutineLogic.presetDescription(payload);
+    }
+
+    /** 이벤트 트리거(ON_APP_START / ON_BLE_CONNECT)에 해당하는 활성 루틴을 모두 실행한다. */
+    private void runEventRoutines(RoutineLogic.Trigger trigger, String source) {
+        if (routineStore == null) return;
+        for (RoutineLogic.RoutineItem item : RoutineLogic.triggeredBy(routineStore.loadAll(), trigger)) {
+            executeRoutine(item, source);
+        }
+    }
+
+    /** 앱 포그라운드 1분 주기 체크 + 앱 실행 직후 미실행 TIME 루틴 체크. */
+    private void startRoutineTicker() {
+        stopRoutineTicker();
+        routineTickRunnable = new Runnable() {
+            @Override
+            public void run() {
+                checkDueTimeRoutines();
+                if (resumed) {
+                    mainHandler.postDelayed(this, ROUTINE_CHECK_INTERVAL_MS);
+                }
+            }
+        };
+        mainHandler.postDelayed(routineTickRunnable, 1600);
+    }
+
+    private void stopRoutineTicker() {
+        if (routineTickRunnable != null) {
+            mainHandler.removeCallbacks(routineTickRunnable);
+            routineTickRunnable = null;
+        }
+    }
+
+    private void checkDueTimeRoutines() {
+        if (routineStore == null) return;
+        Calendar now = Calendar.getInstance();
+        String today = RoutineLogic.todayKey(now.getTimeInMillis());
+        List<RoutineLogic.RoutineItem> due = RoutineLogic.dueTimeRoutines(
+                routineStore.loadAll(), now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), today);
+        for (RoutineLogic.RoutineItem item : due) {
+            executeRoutine(item, "예약 시각");
+        }
+    }
+
+    /** RoutineReceiver가 앱이 화면에 떠 있을 때 예약 루틴을 바로 실행하도록 부른다. */
+    static boolean notifyRoutineDue(final RoutineLogic.RoutineItem item) {
+        final MainActivity activity = activeInstance;
+        if (activity == null || item == null) return false;
+        activity.mainHandler.post(() -> activity.executeRoutine(item, "예약 시각"));
+        return true;
+    }
+
+    /** 알림을 눌러 들어온 경우 해당 루틴을 실행한다. */
+    private void handleRoutineIntent(Intent intent) {
+        if (intent == null || routineStore == null) return;
+        String routineId = intent.getStringExtra(RoutineReceiver.EXTRA_ROUTINE_ID);
+        if (routineId == null) return;
+        intent.removeExtra(RoutineReceiver.EXTRA_ROUTINE_ID);
+        RoutineLogic.RoutineItem item = routineStore.findById(routineId);
+        if (item == null || !item.enabled) return;
+        if (item.trigger() == RoutineLogic.Trigger.TIME
+                && RoutineLogic.todayKey(System.currentTimeMillis()).equals(item.lastRunDate)) {
+            return; // 1분 주기 체크가 이미 오늘 실행함
+        }
+        executeRoutine(item, "알림");
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent == null) return;
+        setIntent(intent);
+        mainHandler.post(() -> handleRoutineIntent(intent));
     }
 
     // ------------------------------------------------------------------ 사진 자동 수신 · 자동 처리
@@ -735,6 +1139,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     protected void onResume() {
         super.onResume();
         resumed = true;
+        activeInstance = this;
+        startRoutineTicker();
         // 상주 Gemini: WebView 타이머를 명시적으로 이어서 실행한다(어디서도 pauseTimers 호출 안 함).
         if (webGemini != null) {
             webGemini.resumeTimers();
@@ -754,6 +1160,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     @Override
     protected void onPause() {
         resumed = false;
+        if (activeInstance == this) activeInstance = null;
+        stopRoutineTicker();
         cancelStandbyResume();
         if (voiceHelper != null && voiceHelper.isListening()) {
             voiceHelper.stopListening();
@@ -949,6 +1357,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 needed.add(Manifest.permission.ACCESS_FINE_LOCATION);
             }
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
         if (!needed.isEmpty()) {
             requestPermissions(needed.toArray(new String[0]), REQ_PERMISSIONS);
         }
@@ -957,6 +1369,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     @Override
     protected void onDestroy() {
         mainHandler.removeCallbacksAndMessages(null);
+        if (activeInstance == this) activeInstance = null;
+        stopRoutineTicker();
         cancelStandbyResume();
         if (voiceHelper != null) {
             voiceHelper.release();

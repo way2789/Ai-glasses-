@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.way2789.aiglass"
-    android:versionCode="4"
-    android:versionName="1.3">
+    android:versionCode="5"
+    android:versionName="1.4">
 
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
 
@@ -17,6 +17,10 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <!-- 앱 내 업데이트: 다운로드한 APK 설치 화면 요청 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- v1.4 루틴: 예약 시각 알림(Android 13+), 정확 알람(허용 시), 재부팅 후 알람 재등록 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- BLE 스캔·연결: Android 11 이하는 위치 권한, Android 12+는 BLUETOOTH_SCAN/CONNECT -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -53,5 +57,16 @@
             android:authorities="com.way2789.aiglass.apkprovider"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <!-- v1.4 루틴: TIME 루틴 알람 수신·알림, 부팅/업데이트 후 알람 재등록 -->
+        <receiver
+            android:name=".RoutineReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.way2789.aiglass.ACTION_ROUTINE_ALARM" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

@@ -387,6 +387,118 @@
                 android:textSize="11sp" />
         </LinearLayout>
 
+        <!-- TAB 루틴 (v1.4) 오버레이 -->
+        <LinearLayout
+            android:id="@+id/tabRoutine"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_glass_panel"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/etRoutineTitle"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:background="@drawable/bg_glass_input"
+                android:hint="루틴 이름 (예: 아침 브리핑)"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:singleLine="true"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#99FFFFFF"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <Spinner
+                    android:id="@+id/spRoutineTrigger"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1" />
+
+                <Button
+                    android:id="@+id/btnRoutineTime"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:background="@drawable/bg_glass_capsule"
+                    android:minWidth="0dp"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="매일 07:30"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <Spinner
+                android:id="@+id/spRoutineAction"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="6dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/etRoutinePayload"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_glass_input"
+                    android:hint="실행 내용 (예: 오늘 날씨랑 중요한 일 짧게 브리핑해 줘)"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:singleLine="true"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#99FFFFFF"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnAddRoutine"
+                    android:layout_width="wrap_content"
+                    android:layout_height="42dp"
+                    android:background="@drawable/bg_glass_capsule_accent"
+                    android:minWidth="0dp"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="루틴 추가"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <ListView
+                android:id="@+id/lvRoutines"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="8dp"
+                android:layout_weight="1"
+                android:divider="#00000000"
+                android:dividerHeight="4dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="항목 탭: 즉시 실행  |  길게 누르기: 켜기/끄기·삭제  |  음성: '루틴 아침 브리핑 실행'"
+                android:textColor="#B3FFFFFF"
+                android:textSize="10sp" />
+        </LinearLayout>
+
         <!-- TAB BLE 글래스 스캔 & GATT UUID 오버레이 -->
         <LinearLayout
             android:id="@+id/tabBle"
@@ -576,11 +688,25 @@
                     android:id="@+id/btnDockBle"
                     android:layout_width="wrap_content"
                     android:layout_height="38dp"
+                    android:layout_marginEnd="6dp"
                     android:background="@drawable/bg_glass_capsule"
                     android:minWidth="0dp"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
                     android:text="BLE"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnDockRoutine"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:background="@drawable/bg_glass_capsule"
+                    android:minWidth="0dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="루틴"
                     android:textAllCaps="false"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp" />
@@ -703,6 +829,17 @@
             android:layout_weight="1"
             android:background="@android:color/transparent"
             android:text="BLE"
+            android:textAllCaps="false"
+            android:textColor="#CCFFFFFF"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/navRoutine"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@android:color/transparent"
+            android:text="루틴"
             android:textAllCaps="false"
             android:textColor="#CCFFFFFF"
             android:textSize="12sp" />

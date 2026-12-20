@@ -12,6 +12,7 @@ import java.util.Locale;
  *  - TRANSLATE      : "번역...", "영어로...", "일본어로...", "무슨 뜻..." -> Gemini translate prompt
  *  - RECOGNIZE      : "글자...", "읽어줘...", "사물..."        -> Gemini OCR/object prompt
  *  - DESCRIBE       : "앞에 뭐...", "설명해...", "보여..."     -> Gemini describe prompt
+ *  - ROUTINE        : "루틴 ...", "... 실행" (v1.4)       -> matching saved routine executed
  *  - GENERAL_GEMINI : anything else -> the full utterance is sent to the resident Gemini as-is
  */
 public final class VoiceCommandRouter {
@@ -21,6 +22,7 @@ public final class VoiceCommandRouter {
         DESCRIBE,
         TRANSLATE,
         RECOGNIZE,
+        ROUTINE,
         GENERAL_GEMINI
     }
 
@@ -49,6 +51,10 @@ public final class VoiceCommandRouter {
         if (t.isEmpty()) return Kind.GENERAL_GEMINI;
         String lower = t.toLowerCase(Locale.ROOT);
 
+        // v1.4: "루틴 ..." 또는 "... 실행" 발화 → 루틴 실행 (매칭 실패 시 호출 측에서 GENERAL_GEMINI로 폴백)
+        if (RoutineLogic.isRoutineUtterance(t)) {
+            return Kind.ROUTINE;
+        }
         if (containsAny(lower, "기억해", "기억 저장", "기억시켜", "메모해") || lower.startsWith("메모")) {
             return Kind.REMEMBER;
         }
@@ -119,6 +125,11 @@ public final class VoiceCommandRouter {
     /** Free-form utterance: sent verbatim to the resident Gemini. */
     public static String generalPrompt(String rawText) {
         return rawText == null ? "" : rawText.trim();
+    }
+
+    /** v1.4: "루틴 아침 브리핑 실행" -> "아침 브리핑" (찾을 루틴 이름) */
+    public static String routineQuery(String rawText) {
+        return RoutineLogic.routineQuery(rawText);
     }
 
     private static boolean containsAny(String haystack, String... needles) {

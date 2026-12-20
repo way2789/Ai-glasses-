@@ -33,6 +33,12 @@ fi
   echo "$TEST_SOURCES"
 } > "$OUT/sources.list"
 
+# test/support: host-JVM shim for Android's built-in org.json (never packaged into the APK)
+SUPPORT_SOURCES=$(find test/support -name '*.java' 2>/dev/null | sort || true)
+if [ -n "$SUPPORT_SOURCES" ]; then
+  echo "$SUPPORT_SOURCES" >> "$OUT/sources.list"
+fi
+
 javac -encoding UTF-8 -d "$OUT" @"$OUT/sources.list"
 
 status=0

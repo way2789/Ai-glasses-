@@ -1,6 +1,6 @@
 {
-  "versionCode": 4,
-  "versionName": "1.3",
+  "versionCode": 5,
+  "versionName": "1.4",
   "apkUrl": "https://github.com/way2789/Ai-glasses-/raw/main/dist/AIGlassCompanion.apk",
-  "notes": "v1.3: 앱 내 Gemini 상주, 음성/사진 자동 연동, 응답 TTS 읽기"
+  "notes": "v1.4: 시간·글래스 연결 기반 루틴 자동 실행 및 관리 기능 추가"
 }
