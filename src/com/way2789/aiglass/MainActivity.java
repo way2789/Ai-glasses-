@@ -2,6 +2,7 @@ package com.way2789.aiglass;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.bluetooth.BluetoothDevice;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -57,6 +58,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private TextView tvTransportStatus;
     private TextView tvActionLog;
     private ImageView ivPreview;
+    private Button btnCheckUpdate;
 
     private View tabHome, tabGeminiWeb, tabMemory, tabBle;
     private Button navHome, navWeb, navMemory, navBle;
@@ -82,6 +84,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private Uri latestPhotoUri;
     private String pendingVoicePrompt;
 
+    private boolean updateCheckRunning = false;
+    private boolean updateDownloadRunning = false;
+    private File pendingInstallApk;
+
     private MediaRecorder audioRecorder;
     private boolean isRecordingAudio = false;
     private String lastAudioPath;
@@ -103,10 +109,14 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         setupHomeActions();
         setupMemoryTab();
         setupBleTab();
+        setupUpdateUi();
         GeminiBridge.setupGeminiWebView(this, webGemini);
 
         tvTransportStatus.setText("모드: " + activeTransport.getModeName());
         requestAppPermissions();
+
+        // 앱 시작 시 1회 백그라운드로 새 버전 확인
+        webGemini.postDelayed(() -> checkForUpdates(true), 800);
     }
 
     private void bindViews() {
@@ -128,6 +138,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         etMemoryInput = findViewById(R.id.etMemoryInput);
         etMemorySearch = findViewById(R.id.etMemorySearch);
         tvGattUuids = findViewById(R.id.tvGattUuids);
+        btnCheckUpdate = findViewById(R.id.btnCheckUpdate);
     }
 
     private void setupNavigation() {
@@ -196,11 +207,22 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     private void runPromptWithPhoto(String prompt) {
         if (latestPhotoUri != null) {
-            GeminiBridge.sendToGeminiApp(this, latestPhotoUri, prompt);
+            sendPromptToInAppGemini(latestPhotoUri, prompt);
         } else {
             pendingVoicePrompt = prompt;
             speak("먼저 사진을 촬영합니다.");
             capturePhoto();
+        }
+    }
+
+    /** 모든 Gemini 요청은 앱 내 Gemini 탭(WebView)으로만 전달한다. 외부 앱/브라우저를 띄우지 않는다. */
+    private void sendPromptToInAppGemini(Uri imageUri, String prompt) {
+        switchTab(1);
+        GeminiBridge.sendToInAppGemini(this, webGemini, imageUri, prompt);
+        if (imageUri != null) {
+            tvActionLog.setText("인앱 Gemini 탭으로 사진과 프롬프트를 전달했습니다. (외부 앱으로 나가지 않음)");
+        } else {
+            tvActionLog.setText("인앱 Gemini 탭으로 프롬프트를 전달했습니다. 사진은 Gemini 입력창에서 첨부할 수 있어요.");
         }
     }
 
@@ -227,12 +249,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             return true;
         });
 
-        findViewById(R.id.btnDescribe).setOnClickListener(v ->
-                GeminiBridge.sendToGeminiApp(this, latestPhotoUri, GeminiBridge.PROMPT_DESCRIBE));
-        findViewById(R.id.btnTranslate).setOnClickListener(v ->
-                GeminiBridge.sendToGeminiApp(this, latestPhotoUri, GeminiBridge.PROMPT_TRANSLATE));
-        findViewById(R.id.btnRecognize).setOnClickListener(v ->
-                GeminiBridge.sendToGeminiApp(this, latestPhotoUri, GeminiBridge.PROMPT_RECOGNIZE));
+        // 사진이 있으면 사진+프롬프트, 없으면 텍스트 프롬프트만 인앱 Gemini 탭으로 보낸다.
+        findViewById(R.id.btnDescribe).setOnClickListener(v -> sendPromptToInAppGemini(latestPhotoUri, GeminiBridge.PROMPT_DESCRIBE));
+        findViewById(R.id.btnTranslate).setOnClickListener(v -> sendPromptToInAppGemini(latestPhotoUri, GeminiBridge.PROMPT_TRANSLATE));
+        findViewById(R.id.btnRecognize).setOnClickListener(v -> sendPromptToInAppGemini(latestPhotoUri, GeminiBridge.PROMPT_RECOGNIZE));
 
         findViewById(R.id.btnReloadWeb).setOnClickListener(v -> webGemini.reload());
     }
@@ -338,6 +358,124 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         });
     }
 
+    // ------------------------------------------------------------------ 앱 내 업데이트
+
+    private void setupUpdateUi() {
+        String currentName = AppUpdater.currentVersionName(this);
+        btnCheckUpdate.setText("v" + currentName + " · 업데이트");
+        btnCheckUpdate.setOnClickListener(v -> checkForUpdates(false));
+    }
+
+    private void restoreUpdateButton() {
+        String currentName = AppUpdater.currentVersionName(this);
+        btnCheckUpdate.setEnabled(true);
+        btnCheckUpdate.setText("v" + currentName + " · 업데이트");
+    }
+
+    private void checkForUpdates(boolean silent) {
+        if (updateCheckRunning || updateDownloadRunning) return;
+        updateCheckRunning = true;
+        btnCheckUpdate.setEnabled(false);
+        btnCheckUpdate.setText("확인 중…");
+        if (!silent) {
+            tvActionLog.setText("최신 버전 확인 중…");
+        }
+        AppUpdater.checkLatestAsync(this, (latest, currentCode, currentName, error) -> {
+            updateCheckRunning = false;
+            restoreUpdateButton();
+            if (error != null) {
+                if (!silent) {
+                    tvActionLog.setText("업데이트 확인 실패: " + error);
+                    Toast.makeText(this, "업데이트 확인 실패: " + error, Toast.LENGTH_SHORT).show();
+                }
+                return;
+            }
+            if (latest == null || latest.versionCode <= currentCode) {
+                if (!silent) {
+                    tvActionLog.setText("최신 버전입니다 (v" + currentName + ")");
+                    Toast.makeText(this, "최신 버전입니다 (v" + currentName + ")", Toast.LENGTH_SHORT).show();
+                }
+                return;
+            }
+
+            tvActionLog.setText("새 버전 v" + latest.versionName + " 발견! 업데이트 버튼을 누르거나 아래에서 진행하세요.");
+            String message = (latest.notes.isEmpty() ? "새 버전이 있습니다." : latest.notes)
+                    + "\n\n현재: v" + currentName + " (" + currentCode + ")"
+                    + "\n새 버전: v" + latest.versionName + " (" + latest.versionCode + ")"
+                    + "\n\n지금 다운로드해서 업데이트할까요?";
+            new AlertDialog.Builder(this)
+                    .setTitle("업데이트 가능: v" + latest.versionName)
+                    .setMessage(message)
+                    .setPositiveButton("업데이트", (dialog, which) -> startUpdateDownload(latest))
+                    .setNegativeButton("나중에", null)
+                    .show();
+        });
+    }
+
+    private void startUpdateDownload(AppUpdater.VersionInfo info) {
+        if (updateDownloadRunning) return;
+        updateDownloadRunning = true;
+        btnCheckUpdate.setEnabled(false);
+        btnCheckUpdate.setText("다운로드 0%");
+        tvActionLog.setText("v" + info.versionName + " 업데이트 다운로드 중…");
+        AppUpdater.downloadApkAsync(this, info.apkUrl, new AppUpdater.DownloadCallback() {
+            @Override
+            public void onProgress(int percent) {
+                if (percent >= 0) {
+                    btnCheckUpdate.setText("다운로드 " + percent + "%");
+                }
+            }
+
+            @Override
+            public void onDone(File apkFile) {
+                updateDownloadRunning = false;
+                restoreUpdateButton();
+                tvActionLog.setText("업데이트 다운로드 완료. 설치 화면을 엽니다.");
+                proceedToInstall(apkFile);
+            }
+
+            @Override
+            public void onError(String message) {
+                updateDownloadRunning = false;
+                restoreUpdateButton();
+                tvActionLog.setText("업데이트 다운로드 실패: " + message);
+                Toast.makeText(MainActivity.this, "업데이트 다운로드 실패: " + message, Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void proceedToInstall(File apkFile) {
+        if (apkFile == null || !apkFile.exists()) {
+            tvActionLog.setText("업데이트 파일을 찾을 수 없습니다.");
+            return;
+        }
+        if (!AppUpdater.canRequestPackageInstalls(this)) {
+            pendingInstallApk = apkFile;
+            tvActionLog.setText("설정에서 '알 수 없는 앱 설치'를 허용하면 바로 설치 화면이 열립니다.");
+            Toast.makeText(this, "이 앱의 '알 수 없는 앱 설치'를 허용해 주세요.", Toast.LENGTH_LONG).show();
+            AppUpdater.openUnknownAppSourcesSettings(this);
+            return;
+        }
+        pendingInstallApk = null;
+        try {
+            AppUpdater.installApk(this, apkFile);
+        } catch (Exception e) {
+            tvActionLog.setText("설치 화면을 열 수 없습니다: " + e.getMessage());
+            Toast.makeText(this, "설치 화면을 열 수 없습니다: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // '알 수 없는 앱 설치' 설정에서 돌아오면 다운로드된 APK 설치 화면을 이어서 연다.
+        if (pendingInstallApk != null && pendingInstallApk.exists() && AppUpdater.canRequestPackageInstalls(this)) {
+            File apk = pendingInstallApk;
+            pendingInstallApk = null;
+            proceedToInstall(apk);
+        }
+    }
+
     private void capturePhoto() {
         try {
             ContentValues values = new ContentValues();
@@ -412,13 +550,14 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         if (requestCode == REQ_TAKE_PHOTO) {
             if (resultCode == RESULT_OK && latestPhotoUri != null) {
                 ivPreview.setImageURI(latestPhotoUri);
-                tvActionLog.setText("사진 촬영 완료. 아래 Gemini 버튼으로 바로 분석하세요.");
                 speak("사진을 찍었습니다.");
 
                 if (pendingVoicePrompt != null) {
                     String prompt = pendingVoicePrompt;
                     pendingVoicePrompt = null;
-                    GeminiBridge.sendToGeminiApp(this, latestPhotoUri, prompt);
+                    sendPromptToInAppGemini(latestPhotoUri, prompt);
+                } else {
+                    tvActionLog.setText("사진 촬영 완료. 아래 Gemini 버튼으로 바로 분석하세요.");
                 }
             } else {
                 if (latestPhotoUri != null) {
@@ -503,6 +642,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             tts.stop();
             tts.shutdown();
         }
+        GeminiBridge.release();
         super.onDestroy();
     }
 }

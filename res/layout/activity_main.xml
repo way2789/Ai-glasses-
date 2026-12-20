@@ -46,16 +46,17 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/tvBadgeMode"
+        <Button
+            android:id="@+id/btnCheckUpdate"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@drawable/bg_glass_capsule"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_glass_capsule_accent"
+            android:minWidth="0dp"
             android:paddingStart="12dp"
-            android:paddingTop="6dp"
             android:paddingEnd="12dp"
-            android:paddingBottom="6dp"
-            android:text="Liquid Glass"
+            android:text="v1.2 · 업데이트"
+            android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -209,7 +210,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Gemini 즉시 분석 (API 키 없음)"
+                        android:text="인앱 Gemini 즉시 분석 (API 키 없음)"
                         android:textColor="#E6FFFFFF"
                         android:textSize="13sp"
                         android:textStyle="bold" />

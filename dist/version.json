@@ -1,0 +1,6 @@
+{
+  "versionCode": 3,
+  "versionName": "1.2",
+  "apkUrl": "https://github.com/way2789/Ai-glasses-/raw/main/dist/AIGlassCompanion.apk",
+  "notes": "인앱 Gemini 통합 및 앱 내 업데이트 지원"
+}
