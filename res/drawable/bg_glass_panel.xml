@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v1.5: 오버레이 패널 — 반투명 다크 유리 + 상단 하이라이트 -->
+<!-- v1.7: full overlay panel — frosted dark glass + top specular sheen -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">

@@ -1,11 +1,33 @@
 # AI Glass Companion (`com.way2789.aiglass`)
 
-중국산 AI 글래스 연동 안드로이드 컴패니언 앱 (`v1.6`, `versionCode 7`).
-M88 AI 스마트 글래스(HeyCyan / Oudmon 플랫폼)의 BLE 프로토콜을 기본 지원합니다.
-Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리나 Gemini API 키 없이 순수 Android SDK로 동작합니다.
+중국산 AI 글래스 연동 안드로이드 컴패니언 앱 (`v1.7`, `versionCode 8`).
+M88 AI 스마트 글래스(HeyCyan / Oudmon 플랫폼)의 BLE 프로토콜을 기본 지원하며, v1.7부터 Gemini REST API 직접 연동 모드와 Apple Liquid Glass Z-레이어 UI를 제공합니다.
+Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리 없이 순수 Android SDK로 동작합니다.
 
 - **APK 다운로드**: [`dist/AIGlassCompanion.apk`](https://github.com/way2789/Ai-glasses-/raw/main/dist/AIGlassCompanion.apk)
 - **버전 정보(앱 내 업데이트 확인용)**: [`dist/version.json`](https://raw.githubusercontent.com/way2789/Ai-glasses-/main/dist/version.json)
+
+## v1.7 변경사항 — API 모드 · WebView 랜딩 문제 수정 · Apple Liquid Glass Z-레이어 리뉴얼
+> Gemini 3.1 Pro와의 아키텍처 의논 기록: [`gemini_discussions/2026-12-21-v1.7-architecture.md`](gemini_discussions/2026-12-21-v1.7-architecture.md)
+- **WebView 랜딩 페이지 문제 수정 (`GeminiWebConfigurator.java`, `GeminiBridge.java`, `core/GeminiWebPolicy.java`)**:
+  - 기기 WebView의 실제 Chromium 버전은 유지하고 User-Agent에서 `; wv`·`Version/x.x` 토큰만 제거합니다(`GeminiWebPolicy.sanitizeUserAgent`). 설정에서 **데스크톱 UA 모드**(`(X11; Linux x86_64)`)를 켤 수 있습니다(`desktopUserAgentFrom`).
+  - `setSupportMultipleWindows(false)`, `setJavaScriptCanOpenWindowsAutomatically(true)`, `setDomStorageEnabled(true)`, `setDatabaseEnabled(true)`, `CookieManager.setAcceptCookie(true)`, `setAcceptThirdPartyCookies(webView, true)` 적용. `onPageFinished`·`onPause`·`onStop`에서 `CookieManager.flush()`.
+  - `accounts.google.com` / `consent.google.com` / `gemini.google.com` 등 Google 호스트는 항상 WebView 내부에서 로드하고 `intent://`·`market://` 차단은 유지합니다.
+  - `hasGoogleSessionCookie()`(`SID=` 또는 `__Secure-1PSID=`)와 랜딩 페이지(`/about`, 미로그인 `gemini.google.com` 홈)를 감지해 상단 글래스 배지에 **`로그인 필요 → 바로 로그인`** 버튼을 띄웁니다. 누르면 `https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fgemini.google.com%2Fapp`로 직행합니다.
+- **Gemini REST API 직접 연동 모드 (`src/com/way2789/aiglass/ai/`)**
+  - `ApiConfigStore.java`: `AndroidKeyStore` AES/GCM/NoPadding 키로 API 키를 암호화 저장. `AiMode`(`WEBVIEW` | `API`), `modelId`(기본 `gemini-2.5-flash`, 프리셋 `gemini-2.5-flash` / `gemini-2.5-pro` / `gemini-2.0-flash` 또는 자유 입력), `systemPrompt`, WebView 데스크톱 UA 토글 저장.
+  - `ImageEncoder.java`: 사진을 긴 변 1,024px 이하로 리사이징 + JPEG 78% 압축 + `Base64.NO_WRAP` 인코딩.
+  - `GeminiApiClient.java` + 순수 Java `core/GeminiApiJson.java`: `POST https://generativelanguage.googleapis.com/v1beta/models/{modelId}:generateContent`, `Content-Type: application/json; charset=UTF-8`, `x-goog-api-key` 헤더. 요청 바디에 `system_instruction` + 최근 8턴 텍스트 히스토리 + 현재 턴 `inline_data`(JPEG Base64)/`text` + `generation_config`, 응답 텍스트·차단 사유·에러 파싱 및 `latencyMs` 콜백.
+  - **API 모드 전용 채팅 화면 (`apiChatContainer`, `ListView` + `ChatAdapter` + `ChatMessage`)**: API 모드 선택 시 WebView는 `GONE`(destroy 없이 세션 유지)되고 깊은 블루-슬레이트 그라데이션 배경의 리퀴드 글래스 채팅 리스트(사용자/Gemini 말풍선, 첨부 사진 썸네일, 응답 시간 `⚡ 1.1s` 배지)가 표시됩니다.
+  - **단일 라우터 `dispatchGlassInput(String prompt, Uri photoUri, boolean isLiveTranslate)`**: M88 글래스 사진/음성, 폰 카메라, 실시간 번역, 빠른 질문 칩, 루틴(`GEMINI_PROMPT`)이 모두 현재 모드(API vs WebView)에 따라 동작합니다. API 모드에서는 즉시 `GeminiApiClient`로 응답해 채팅 버블 + 상단 `API · 1.1s` 배지 + 실시간 번역 자막 카드 + TTS 읽기까지 연동됩니다.
+- **Apple Liquid Glass Z-레이어 UI 리뉴얼 (`res/drawable/`, `res/layout/`, `ui/GlassUiHelper.java`)**:
+  - **Z0 캔버스**: 전체 화면 edge-to-edge (`WebView` ↔ `apiChatContainer` 무중단 전환).
+  - **Z1 상단 플로팅 글래스 상태바**: 반투명 다크 프로스트 + 1dp 스페큘러 하이라이트 테두리(`bg_glass_pill.xml`). 좌측 `M88 연결 점 + 배터리`, 중앙 `[Web | API]` 세그먼트 스위치, 우측 `v1.7 · 업데이트` + `⚙ 설정`.
+  - **Z1-b 상태 배지**: `로그인 필요 → 바로 로그인`, `API · 1.1s` / `API · 오류`, `M88 사진 수신됨` / `API 응답 · 1.2s` 같은 일시적 알림.
+  - **Z2 자막 카드 · Z3 컴팩트/확장 플로팅 독**: 기본은 한 줄 컴팩트 독(📷 사진 · 질문 입력창 + ➤ 전송 · 🎤 마이크 · ▼/▲ 더보기), 펼치면 상태 배지 · 전체 퀵 독 · 모드 토글 · 목표 언어 · 빠른 질문 칩 · 최근 사진 · 로그.
+  - **Z4 설정 모달 시트 (`dialog_settings.xml`)**: API 키 마스킹 입력, 모델 프리셋 선택/직접 입력, 시스템 프롬프트, WebView 데스크톱 UA 토글, API 대화 비우기. `GlassUiHelper.java`: `applyPillOutline`, API 31+ `RenderEffect` 백드롭 블러(API 28~30 dim 폴백), `WindowInsets` 상태바/노치/키보드 대응, `attachGlassTap` 쫀득한 터치 피드백.
+- **테스트**: `GeminiApiJsonTest` 추가(모델 ID 검증·요청 JSON 생성·히스토리 8턴 제한·응답/에러 파싱·UA 정리/데스크톱 UA/세션 쿠키/랜딩 페이지 판별) 후 `bash test/run_tests.sh` 전체 통과.
+- **버전**: `versionCode 8`, `versionName 1.7`.
 
 ## v1.6 변경사항 — M88(HeyCyan) BLE 프로토콜 연동
 - **대상 기기**: M88 AI 스마트 글래스(HeyCyan / Oudmon 플랫폼). BLE 스캔 목록에서 `M88`, `M88_...`, `M88 Pro`, `M88Pro` 이름의 기기를 `[M88 추천]`으로 라벨링하고 목록 맨 위에 우선 표시합니다(`HeyCyanProtocol.isM88DeviceName`, 대소문자 무시). 그 외 일반 BLE 기기도 기존처럼 함께 표시됩니다.
@@ -94,10 +116,11 @@ Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리�
    - **기억(오버레이)**: 온디바이스 `MemoryStore` (`memories.json`) — 메모/음성 기억 저장, 내용·날짜·시각 실시간 검색(`core/MemoryLogic`), 탭 시 TTS 읽어주기, 길게 눌러 삭제, 마크다운 내보내기(공유·복사·파일 저장)
    - **BLE(오버레이, v1.6)**: `BleGlassesTransport` + `core/HeyCyanProtocol` — M88(HeyCyan) 0xBC/CRC16 프로토콜 채널(de5bf728 우선, 6e40fff0/7905fff0 폴백) 자동 선택, SYNC_TIME/BATTERY/DEVICE_INFO/MEDIA_COUNT 핸드셰이크 + 15초 HEARTBEAT, AI 사진(0xFD 썸네일 → 자동 Gemini 분석) · 일반 사진 · 녹화 · 녹음 · 기기 찾기 · 배터리 새로고침, 배터리 잔량 배지, GATT UUID 전체 덤프 및 복사, CCCD `0x2902` Notify/Indicate 구독, `writeCommand` 패킷 전송, 기존 AGPH 이미지 패킷 수신 훅(`onPhotoReceived`), `BluetoothAudioRouter` HFP/BLE 통화 오디오 라우팅
    - **루틴(오버레이, v1.4)**: `RoutineStore` + `core/RoutineLogic` — 매일 지정 시각 · 글래스 연결 시 · 앱 시작 시 · 수동 실행 트리거와 Gemini 질문 / 기억 요약 / 모드 프리셋 / TTS 안내 동작을 조합한 루틴 등록·목록·즉시 실행·켜기/끄기·삭제, `AlarmManager` + 포그라운드 1분 체크 + 알림 폴백
-   - **상주 독(v1.5)**: 접기/펼치기 리퀴드 글래스 컴팩트 플로팅 독(사진·음성·번역·실시간 통역·썸네일·▲/▼) + 펼침 영역(앞 설명·글자 인식·기억·BLE·루틴, `음성 대기` / `사진 자동` / `응답 읽기` / `실시간 번역` 토글, 목표 언어 선택, 빠른 질문 칩, 최근 사진 재전송) + 상태 배지(글래스 연결·Gemini 상주·활성 모드) + 플로팅 실시간 번역 자막 카드
-2. **Gemini 연동 (API 키 없음, 전부 앱 안에서 해결)**
-   - 상주 Gemini WebView에 프롬프트 자동 입력 + 사진 자동 첨부 + 전송 (외부 Gemini 앱/브라우저로 나가지 않음)
-   - 프롬프트는 클립보드에도 복사되어 실패 시 수동 붙여넣기 가능
+   - **상주 독(v1.5 → v1.7)**: Z1 상단 플로팅 상태 캡슐(`M88 배지` · `[Web | API]` 세그먼트 · `v1.7 · 업데이트` · `⚙ 설정`) + Z1-b 상태 배지 + Z2 자막 카드 + Z3 컴팩트 독(📷 사진 · 질문 입력 · ➤ · 🎤 · ▼/▲ 펼치기) + 펼침 영역(전체 퀵 독 · `음성 대기` / `사진 자동` / `응답 읽기` / `실시간 번역` 토글 · 목표 언어 · 빠른 질문 칩 · 최근 사진 재전송) + 하단 탭 바
+2. **Gemini 연동 — WebView 모드 · REST API 모드 (v1.7)**
+   - **WebView 모드**: 상주 Gemini WebView에 프롬프트 자동 입력 + 사진 자동 첨부 + 전송 (외부 Gemini 앱/브라우저로 나가지 않음). UA 정리·쿠키 유지·`로그인 필요 → 바로 로그인` 배지·데스크톱 UA 모드로 랜딩 페이지 문제 해결
+   - **API 모드**: ⚙ 설정에서 API 키(AndroidKeyStore 암호화)·모델·시스템 프롬프트를 저장하면 `generativelanguage.googleapis.com` REST API로 텍스트/사진(리사이즈 JPEG Base64)을 초고속 처리. 응답 시간 배지 · 채팅 버블 · 자막 카드 · TTS 연동. 프롬프트는 WebView 모드에서 클립보드에도 복사
+   - `[Web | API]` 세그먼트로 언제든 전환(WebView는 destroy 없이 세션 유지)
 3. **BLE 글래스 사진 패킷 프레이밍(v1.3 예약)**
    - `AGPH` + `0x01`(START, 4바이트 big-endian 전체 크기) / `0x02`(DATA 청크) / `0x03`(END), 또는 JPEG SOI(`FF D8 FF`) 단일 패킷
    - 조립된 사진은 `cacheDir/glass_photos/glass_<ts>.jpg`로 저장 후 `content://com.way2789.aiglass.apkprovider/glass_photo/<name>` URI로 `onPhotoReceived(Uri)`에 전달
@@ -105,7 +128,7 @@ Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리�
 ## 빌드 방법 (Gradle 없음)
 ```bash
 cd work/ai-glass-companion
-bash test/run_tests.sh       # 순수 Java 코어 테스트 (GeminiWebPolicy, VoiceCommandRouter, PhotoAutoPolicy, ResponseTextPolicy, RoutineLogic, QuickPromptLogic, MemoryLogic, LiveTranslateLogic, HeyCyanProtocol)
+bash test/run_tests.sh       # 순수 Java 코어 테스트 (GeminiApiJson, GeminiWebPolicy, VoiceCommandRouter, PhotoAutoPolicy, ResponseTextPolicy, RoutineLogic, QuickPromptLogic, MemoryLogic, LiveTranslateLogic, HeyCyanProtocol)
 bash build.sh                 # dist/AIGlassCompanion.apk 생성 및 서명 + downloads/AIGlassCompanion.apk 복사
 ```
 - 툴체인: `/workspace/.local/apkbuild` (JDK 17, Android SDK 34, `aapt2` / `javac` / `d8` / `zipalign` / `apksigner`)

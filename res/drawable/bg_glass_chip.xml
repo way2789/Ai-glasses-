@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v1.5: 빠른 질문 칩 (리퀴드 글래스) -->
+<!-- v1.5/v1.7: quick prompt chip (liquid glass) -->
 <ripple xmlns:android="http://schemas.android.com/apk/res/android"
     android:color="#40FFFFFF">
     <item>

@@ -23,7 +23,9 @@ public class JSONObject {
 
     static JSONObject fromMap(Map<String, Object> source) {
         JSONObject obj = new JSONObject();
-        obj.map.putAll(source);
+        for (Map.Entry<String, Object> e : source.entrySet()) {
+            obj.map.put(e.getKey(), JsonSupport.wrap(e.getValue()));
+        }
         return obj;
     }
 

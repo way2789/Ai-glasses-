@@ -1,6 +1,6 @@
 {
-  "versionCode": 7,
-  "versionName": "1.6",
+  "versionCode": 8,
+  "versionName": "1.7",
   "apkUrl": "https://github.com/way2789/Ai-glasses-/raw/main/dist/AIGlassCompanion.apk",
-  "notes": "v1.6: M88(HeyCyan) BLE 프로토콜 연동 — 0xBC/CRC16 프레이밍, AI 사진(0xFD 썸네일→자동 Gemini 분석), 사진·녹화·녹음·기기 찾기 제어, 배터리 잔량 배지(● M88 · 85%), 펌웨어·미디어 상태 표시"
+  "notes": "v1.7: Gemini REST API 직접 연동 모드(⚙ 설정에서 API 키 암호화 저장·모델 선택·시스템 프롬프트, 사진 멀티모달 Base64, 응답 시간 배지, [Web|API] 세그먼트 전환) · WebView 랜딩 페이지 문제 수정(UA 정리, 쿠키 유지, '로그인 필요 → 바로 로그인' 배지, 데스크톱 UA 모드) · Apple Liquid Glass Z-레이어 UI 리뉴얼(상단 플로팅 상태바, 컴팩트 독+질문 입력줄, 설정 시트)"
 }

@@ -21,7 +21,7 @@ public class JSONArray {
 
     static JSONArray fromList(List<Object> source) {
         JSONArray arr = new JSONArray();
-        arr.list.addAll(source);
+        for (Object o : source) arr.list.add(JsonSupport.wrap(o));
         return arr;
     }
 

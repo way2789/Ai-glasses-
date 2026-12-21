@@ -49,9 +49,13 @@ public final class GeminiBridge {
         void onGeminiResponse(String text);
     }
 
-    private static final String MOBILE_CHROME_UA =
-            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 "
-                    + " (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
+    /**
+     * v1.7: called on the UI thread after every page finish with whether the top badge should offer
+     * the "로그인 필요 → 바로 로그인" shortcut (no Google session cookie or Gemini landing page).
+     */
+    public interface LoginStateListener {
+        void onLoginStateChanged(boolean needsLogin, boolean loggedIn, boolean landingPage, String url);
+    }
 
     private static final long PENDING_PROMPT_DELAY_MS = 1200L;
     private static final long AUTO_ATTACH_EXPIRE_MS = 20000L;
@@ -66,12 +70,17 @@ public final class GeminiBridge {
     private static boolean autoSendHandled;
     private static Activity hostActivity;
     private static ResponseListener responseListener;
+    private static LoginStateListener loginStateListener;
 
     private GeminiBridge() {
     }
 
     public static void setResponseListener(ResponseListener listener) {
         responseListener = listener;
+    }
+
+    public static void setLoginStateListener(LoginStateListener listener) {
+        loginStateListener = listener;
     }
 
     /** JS bridge exposed to the Gemini page as window.AndroidGeminiBridge. */
@@ -148,18 +157,23 @@ public final class GeminiBridge {
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        settings.setUserAgentString(MOBILE_CHROME_UA);
-        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        // v1.7 GeminiWebConfigurator: keep the device's real Chromium version, strip '; wv' and
+        // 'Version/x.x', optional desktop UA (X11; Linux x86_64).
+        GeminiWebConfigurator.captureDeviceUserAgent(webView);
+        boolean desktopUa = false;
+        try {
+            desktopUa = new com.way2789.aiglass.ai.ApiConfigStore(activity).isDesktopUaEnabled();
+        } catch (Exception ignored) {
+        }
+        GeminiWebConfigurator.applyUserAgent(webView, desktopUa);
+        settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setSupportMultipleWindows(false);
         // v1.3: keep the Gemini web session (login cookies) across app restarts.
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setSaveFormData(true);
         webView.setKeepScreenOn(true);
 
-        CookieManager cookieManager = CookieManager.getInstance();
-        cookieManager.setAcceptCookie(true);
-        cookieManager.setAcceptThirdPartyCookies(webView, true);
-        cookieManager.flush();
+        GeminiWebConfigurator.enableCookies(webView);
 
         webView.addJavascriptInterface(new ResponseJsBridge(), "AndroidGeminiBridge");
 
@@ -177,11 +191,20 @@ public final class GeminiBridge {
             }
 
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                currentPageUrl = url;
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 currentPageUrl = url;
-                geminiPageReady = GeminiWebPolicy.isGeminiWebUrl(url);
+                // v1.7: the Gemini landing page ('/about' or bare home) is NOT the chat shell.
+                geminiPageReady = GeminiWebPolicy.isGeminiWebUrl(url)
+                        && !GeminiWebPolicy.isGeminiLandingUrl(url);
                 flushCookies();
+                notifyLoginState(url);
                 if (geminiPageReady) {
                     // Install the response observer once the Gemini app has rendered its shell.
                     view.postDelayed(() -> installResponseObserver(view), OBSERVER_INSTALL_DELAY_MS);
@@ -242,19 +265,69 @@ public final class GeminiBridge {
         webView.loadUrl(GEMINI_WEB_URL);
     }
 
-    /** Persist the Gemini/Google login cookies to disk (call on page finish and onPause). */
+    /** Persist the Gemini/Google login cookies to disk (call on page finish, onPause and onStop). */
     public static void flushCookies() {
-        try {
-            CookieManager.getInstance().flush();
-        } catch (Exception ignored) {
+        GeminiWebConfigurator.flushCookies();
+    }
+
+    /** v1.7: true when the WebView cookie jar holds SID= / __Secure-1PSID=. */
+    public static boolean hasGoogleSessionCookie() {
+        return GeminiWebConfigurator.hasGoogleSessionCookie();
+    }
+
+    /** v1.7: jump straight to Google's ServiceLogin that returns to gemini.google.com/app. */
+    public static void openGoogleLogin(WebView webView) {
+        if (webView == null) return;
+        pendingInAppPrompt = null;
+        pendingInAppImageUri = null;
+        pendingAutoAttachUri = null;
+        webView.loadUrl(GeminiWebPolicy.LOGIN_URL);
+    }
+
+    /** v1.7: reload the Gemini /app chat shell (never the landing page). */
+    public static void reloadGemini(WebView webView) {
+        if (webView == null) return;
+        webView.loadUrl(GEMINI_WEB_URL);
+    }
+
+    /** v1.7: switch between sanitized mobile UA and desktop UA (X11; Linux x86_64) and reload /app. */
+    public static void applyUserAgent(Activity activity, WebView webView, boolean desktopMode) {
+        if (activity != null) hostActivity = activity;
+        if (webView == null) return;
+        GeminiWebConfigurator.applyUserAgent(webView, desktopMode);
+        flushCookies();
+        webView.loadUrl(GEMINI_WEB_URL);
+    }
+
+    /** Re-evaluate the session cookie / current URL and notify the UI about the login badge. */
+    public static void refreshLoginState() {
+        notifyLoginState(currentPageUrl);
+    }
+
+    private static void notifyLoginState(String url) {
+        final LoginStateListener listener = loginStateListener;
+        if (listener == null) return;
+        final boolean loggedIn = hasGoogleSessionCookie();
+        final boolean landing = GeminiWebPolicy.isGeminiLandingUrl(url);
+        final boolean onLoginFlow = GeminiWebPolicy.isLoginUrl(url);
+        final boolean showBadge = !onLoginFlow && (!loggedIn || landing);
+        final String safeUrl = url == null ? "" : url;
+        Activity activity = hostActivity;
+        Runnable deliver = () -> listener.onLoginStateChanged(showBadge, loggedIn, landing, safeUrl);
+        if (activity != null) {
+            activity.runOnUiThread(deliver);
+        } else {
+            deliver.run();
         }
     }
 
     /**
-     * Keep navigation inside the WebView: http(s) pages load in place (return false), while every
-     * non-HTTP(S) external-app scheme (intent://, market://, bard://, ...) is blocked (return true).
+     * Keep navigation inside the WebView: Google hosts always load in place, http(s) pages load in
+     * place (return false), while every non-HTTP(S) external-app scheme (intent://, market://,
+     * bard://, ...) is blocked (return true).
      */
     private static boolean handleUrlLoading(String url) {
+        if (GeminiWebPolicy.isGoogleHost(url) && GeminiWebPolicy.isAllowedInWebView(url)) return false;
         return !GeminiWebPolicy.isAllowedInWebView(url);
     }
 
@@ -458,6 +531,8 @@ public final class GeminiBridge {
         geminiPageReady = false;
         hostActivity = null;
         responseListener = null;
+        loginStateListener = null;
+        GeminiWebConfigurator.reset();
     }
 
     private static void copyPromptToClipboard(Context context, String prompt) {

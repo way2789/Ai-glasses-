@@ -3,6 +3,7 @@ package com.way2789.aiglass;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.app.TimePickerDialog;
 import android.bluetooth.BluetoothDevice;
 import android.content.ActivityNotFoundException;
@@ -13,6 +14,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Build;
@@ -25,8 +29,13 @@ import android.speech.tts.UtteranceProgressListener;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.WebView;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -41,12 +50,18 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.way2789.aiglass.ai.ApiConfigStore;
+import com.way2789.aiglass.ai.ChatAdapter;
+import com.way2789.aiglass.ai.ChatMessage;
+import com.way2789.aiglass.ai.GeminiApiClient;
+import com.way2789.aiglass.core.GeminiApiJson;
 import com.way2789.aiglass.core.MemoryLogic;
 import com.way2789.aiglass.core.PhotoAutoPolicy;
 import com.way2789.aiglass.core.QuickPromptLogic;
 import com.way2789.aiglass.core.ResponseTextPolicy;
 import com.way2789.aiglass.core.RoutineLogic;
 import com.way2789.aiglass.core.VoiceCommandRouter;
+import com.way2789.aiglass.ui.GlassUiHelper;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -125,6 +140,26 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private QuickPromptStore quickPromptStore;
 
     private WebView webGemini;
+
+    // v1.7: API mode + Liquid Glass Z-layer shell + chat list
+    private ApiConfigStore apiConfig;
+    private ApiConfigStore.AiMode currentMode = ApiConfigStore.AiMode.WEBVIEW;
+    private View apiChatContainer;
+    private ListView lvApiChat;
+    private TextView tvApiEmpty;
+    private ChatAdapter chatAdapter;
+    private final List<ChatMessage> chatMessages = new ArrayList<>();
+    private final List<GeminiApiJson.Turn> apiHistory = new ArrayList<>();
+    private ChatMessage pendingApiMessage;
+    private View canvasLayer;
+    private View modalScrim;
+    private View topOverlay, bottomShell;
+    private Button btnModeWeb, btnModeApi, btnSettings, btnLoginBadge, btnDockSend;
+    private TextView tvApiBadge, tvNoticeBadge, tvResidentBadge;
+    private EditText etDockQuestion;
+    private Runnable noticeBadgeHideRunnable;
+    private boolean loginBadgeVisible = false;
+    private Dialog settingsDialog;
 
     private EditText etMemoryInput, etMemorySearch;
     private ArrayAdapter<MemoryStore.MemoryItem> memoryAdapter;
@@ -215,6 +250,9 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             latestPhotoUri = Uri.parse(savedPhoto);
         }
 
+        apiConfig = new ApiConfigStore(this);
+        currentMode = apiConfig.getMode();
+
         memoryStore = new MemoryStore(this);
         tts = new TextToSpeech(this, this);
         activeTransport = new PhonePreviewTransport();
@@ -231,13 +269,17 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         setupBleTab();
         setupRoutineTab();
         setupUpdateUi();
+        setupGlassShell();
 
         // v1.3: 응답 자동 TTS 읽기 콜백 + 상주 Gemini WebView(앱 시작과 동시에 로딩, GONE 없음)
+        // v1.7: 로그인 상태(세션 쿠키·랜딩 페이지) 감지 리스너 + API 모드 라우터
         GeminiBridge.setResponseListener(this::onGeminiResponse);
+        GeminiBridge.setLoginStateListener(this::onLoginStateChanged);
         GeminiBridge.setupGeminiWebView(this, webGemini);
 
         tvTransportStatus.setText("모드: " + activeTransport.getModeName());
         updateResidentUi();
+        updateModeUi();
         if (liveTranslateEnabled) {
             showLiveSubtitle("", "말하면 바로 번역합니다 (" + liveTranslateMode + ")");
         }
@@ -280,6 +322,24 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         tvMemoryCount = findViewById(R.id.tvMemoryCount);
         tvGattUuids = findViewById(R.id.tvGattUuids);
         btnCheckUpdate = findViewById(R.id.btnCheckUpdate);
+
+        // v1.7: Z-layer shell + API chat + badges
+        apiChatContainer = findViewById(R.id.apiChatContainer);
+        lvApiChat = findViewById(R.id.lvApiChat);
+        tvApiEmpty = findViewById(R.id.tvApiEmpty);
+        canvasLayer = findViewById(R.id.canvasLayer);
+        modalScrim = findViewById(R.id.modalScrim);
+        topOverlay = findViewById(R.id.topOverlay);
+        bottomShell = findViewById(R.id.bottomShell);
+        btnModeWeb = findViewById(R.id.btnModeWeb);
+        btnModeApi = findViewById(R.id.btnModeApi);
+        btnSettings = findViewById(R.id.btnSettings);
+        btnLoginBadge = findViewById(R.id.btnLoginBadge);
+        etDockQuestion = findViewById(R.id.etDockQuestion);
+        btnDockSend = findViewById(R.id.btnDockSend);
+        tvApiBadge = findViewById(R.id.tvApiBadge);
+        tvNoticeBadge = findViewById(R.id.tvNoticeBadge);
+        tvResidentBadge = findViewById(R.id.tvResidentBadge);
     }
 
     private void setupNavigation() {
@@ -446,18 +506,429 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         }
     }
 
-    /** 모든 Gemini 요청은 상주 중인 앱 내 Gemini WebView로만 전달한다. 외부 앱/브라우저를 띄우지 않는다. */
+    /**
+     * v1.7: single router — M88 글래스 사진/음성, 폰 카메라, 실시간 번역, 빠른 질문 칩, 루틴 모두
+     * 현재 모드(API vs WEBVIEW)에 따라 동작한다.
+     */
     private void sendPromptToInAppGemini(Uri imageUri, String prompt) {
+        dispatchGlassInput(prompt, imageUri, false);
+    }
+
+    /**
+     * v1.7: single router for every glass input (M88 photo/voice, phone camera, live translate,
+     * quick prompt chips, routines GEMINI_PROMPT). API mode → Gemini REST API directly; otherwise
+     * the resident in-app Gemini WebView.
+     */
+    public void dispatchGlassInput(String prompt, Uri photoUri, boolean isLiveTranslate) {
         if (prompt == null || prompt.trim().isEmpty()) return;
-        lastSentPrompt = prompt.trim();
+        String safePrompt = prompt.trim();
+        lastSentPrompt = safePrompt;
         lastSpokenResponse = "";
         switchTab(TAB_GEMINI);
-        GeminiBridge.sendToInAppGemini(this, webGemini, imageUri, prompt);
-        if (imageUri != null) {
-            logAction("상주 Gemini로 사진+프롬프트 전달: " + shorten(prompt, 42));
-        } else {
-            logAction("상주 Gemini로 프롬프트 전달: " + shorten(prompt, 42));
+        if (currentMode == ApiConfigStore.AiMode.API) {
+            sendToApi(safePrompt, photoUri, isLiveTranslate);
+            return;
         }
+        GeminiBridge.sendToInAppGemini(this, webGemini, photoUri, safePrompt, !isLiveTranslate);
+        if (photoUri != null) {
+            logAction("상주 Gemini로 사진+프롬프트 전달: " + shorten(safePrompt, 42));
+        } else {
+            logAction("상주 Gemini로 프롬프트 전달: " + shorten(safePrompt, 42));
+        }
+    }
+
+    // ------------------------------------------------------------------ v1.7 Liquid Glass shell · 모드 · API 채팅
+
+    private void setupGlassShell() {
+        GlassUiHelper.setupEdgeToEdge(this, findViewById(R.id.rootContainer), topOverlay, bottomShell,
+                apiChatContainer,
+                findViewById(R.id.tabHome), findViewById(R.id.tabMemory),
+                findViewById(R.id.tabRoutine), findViewById(R.id.tabBle));
+        GlassUiHelper.applyPillOutline(findViewById(R.id.topStatusBar), 24f);
+        GlassUiHelper.applyPillOutline(findViewById(R.id.dockContainer), 30f);
+        GlassUiHelper.applyPillOutline(findViewById(R.id.llModeSegment), 17f);
+        GlassUiHelper.applyPillOutline(ivDockThumb, 10f);
+        GlassUiHelper.applyPillOutline(ivDockThumbLarge, 12f);
+
+        int[] tapIds = {
+                R.id.btnModeWeb, R.id.btnModeApi, R.id.btnSettings, R.id.btnCheckUpdate, R.id.btnLoginBadge,
+                R.id.btnDockPhoto, R.id.btnDockSend, R.id.btnDockVoice, R.id.btnDockToggle,
+                R.id.btnDockDescribe, R.id.btnDockTranslate, R.id.btnDockRecognize, R.id.btnDockLiveTranslate,
+                R.id.btnDockMemory, R.id.btnDockBle, R.id.btnDockRoutine, R.id.btnReloadWeb,
+                R.id.btnVoiceStandby, R.id.btnPhotoAutoMode, R.id.btnTtsRead, R.id.btnLiveTranslate,
+                R.id.btnLiveTranslateLang, R.id.btnLiveSubtitleReplay, R.id.btnLiveSubtitleClose,
+                R.id.btnPhoto, R.id.btnVideo, R.id.btnAudio, R.id.btnQuickRemember,
+                R.id.btnDescribe, R.id.btnTranslate, R.id.btnRecognize,
+                R.id.btnBleScan, R.id.btnCopyUuid, R.id.btnM88AiPhoto, R.id.btnM88Photo,
+                R.id.btnM88Video, R.id.btnM88Audio, R.id.btnM88Find, R.id.btnM88Battery,
+                R.id.btnRoutineTime, R.id.btnAddRoutine
+        };
+        GlassUiHelper.attachGlassTap(findViewById(R.id.rootContainer), tapIds);
+
+        btnModeWeb.setOnClickListener(v -> switchMode(ApiConfigStore.AiMode.WEBVIEW));
+        btnModeApi.setOnClickListener(v -> switchMode(ApiConfigStore.AiMode.API));
+        btnSettings.setOnClickListener(v -> showSettingsDialog());
+
+        btnLoginBadge.setOnClickListener(v -> {
+            // "로그인 필요 → 바로 로그인": ServiceLogin?continue=.../app으로 직행
+            if (currentMode != ApiConfigStore.AiMode.WEBVIEW) {
+                switchMode(ApiConfigStore.AiMode.WEBVIEW);
+            }
+            switchTab(TAB_GEMINI);
+            showNoticeBadge("Google 로그인으로 이동");
+            GeminiBridge.openGoogleLogin(webGemini);
+        });
+
+        tvGlassBadge.setOnClickListener(v -> switchTab(TAB_BLE));
+
+        btnDockSend.setOnClickListener(v -> submitDockQuestion());
+        etDockQuestion.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE
+                    || (event != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER)) {
+                submitDockQuestion();
+                return true;
+            }
+            return false;
+        });
+
+        // v1.7: API 대화 리스트 + 빈 상태
+        chatAdapter = new ChatAdapter(this, chatMessages);
+        lvApiChat.setAdapter(chatAdapter);
+        refreshChat();
+    }
+
+    private void submitDockQuestion() {
+        if (etDockQuestion == null) return;
+        String text = etDockQuestion.getText().toString().trim();
+        if (text.isEmpty()) {
+            Toast.makeText(this, "질문을 입력하세요.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        etDockQuestion.setText("");
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(etDockQuestion.getWindowToken(), 0);
+        sendPromptToInAppGemini(null, text);
+    }
+
+    private void updateModeUi() {
+        boolean api = currentMode == ApiConfigStore.AiMode.API;
+        if (webGemini != null) webGemini.setVisibility(api ? View.GONE : View.VISIBLE);
+        if (apiChatContainer != null) apiChatContainer.setVisibility(api ? View.VISIBLE : View.GONE);
+        styleSegmentButton(btnModeWeb, !api);
+        styleSegmentButton(btnModeApi, api);
+        if (api) {
+            if (tvApiBadge != null) {
+                tvApiBadge.setVisibility(View.VISIBLE);
+                tvApiBadge.setText("API · " + apiConfig.getModelId());
+            }
+        } else if (tvApiBadge != null) {
+            tvApiBadge.setVisibility(View.GONE);
+        }
+        if (tvResidentBadge != null) {
+            tvResidentBadge.setText(api ? "● API 모드" : "● Gemini 상주");
+        }
+        updateLoginBadge();
+        refreshChat();
+    }
+
+    private void styleSegmentButton(Button button, boolean active) {
+        if (button == null) return;
+        button.setBackgroundResource(active
+                ? R.drawable.bg_glass_capsule_accent : android.R.color.transparent);
+        button.setTextColor(active ? 0xFFFFFFFF : 0xCCFFFFFF);
+        button.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+    }
+
+    private void switchMode(ApiConfigStore.AiMode mode) {
+        if (mode == null) mode = ApiConfigStore.AiMode.WEBVIEW;
+        boolean changed = mode != currentMode;
+        currentMode = mode;
+        apiConfig.setMode(mode);
+        updateModeUi();
+        if (mode == ApiConfigStore.AiMode.API) {
+            switchTab(TAB_GEMINI);
+            if (!apiConfig.hasApiKey()) {
+                showApiBadge("API 키 필요");
+                showNoticeBadge("⚙ 설정에서 Gemini API 키를 입력하세요");
+                logAction("API 모드: API 키가 아직 없습니다. ⚙ 설정에서 입력하세요.");
+                showSettingsDialog();
+            } else if (changed) {
+                showNoticeBadge("API 모드 · " + apiConfig.getModelId());
+                logAction("API 모드로 전환 (" + apiConfig.getModelId() + ")");
+            }
+            scrollChatToBottom();
+        } else if (changed) {
+            webGemini.resumeTimers();
+            GeminiBridge.refreshLoginState();
+            logAction("WebView 모드로 전환");
+        }
+    }
+
+    private void updateLoginBadge() {
+        if (btnLoginBadge == null) return;
+        boolean show = loginBadgeVisible && currentMode == ApiConfigStore.AiMode.WEBVIEW;
+        btnLoginBadge.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    private void onLoginStateChanged(boolean needsLogin, boolean loggedIn, boolean landingPage, String url) {
+        loginBadgeVisible = needsLogin;
+        updateLoginBadge();
+        if (needsLogin) {
+            String where = landingPage ? "랜딩 페이지 감지" : (loggedIn ? "" : "Google 로그인 필요");
+            if (!where.isEmpty()) {
+                logAction("WebView: " + where + " · '로그인 필요 → 바로 로그인' 배지");
+            }
+        } else if (loggedIn) {
+            logAction("WebView: Google 로그인 세션 확인됨");
+        }
+    }
+
+    private void showApiBadge(String text) {
+        if (tvApiBadge == null) return;
+        if (currentMode != ApiConfigStore.AiMode.API) {
+            tvApiBadge.setVisibility(View.GONE);
+            return;
+        }
+        tvApiBadge.setText(text);
+        tvApiBadge.setVisibility(View.VISIBLE);
+    }
+
+    private void showNoticeBadge(String text) {
+        if (tvNoticeBadge == null) return;
+        if (noticeBadgeHideRunnable != null) mainHandler.removeCallbacks(noticeBadgeHideRunnable);
+        tvNoticeBadge.setText(text);
+        tvNoticeBadge.setVisibility(View.VISIBLE);
+        noticeBadgeHideRunnable = () -> {
+            if (tvNoticeBadge != null) tvNoticeBadge.setVisibility(View.GONE);
+        };
+        mainHandler.postDelayed(noticeBadgeHideRunnable, 3200L);
+    }
+
+    // ------------------------------------------------------------------ v1.7 API 대화
+
+    private void refreshChat() {
+        if (chatAdapter != null) chatAdapter.notifyDataSetChanged();
+        if (tvApiEmpty != null) {
+            tvApiEmpty.setVisibility(chatMessages.isEmpty() ? View.VISIBLE : View.GONE);
+        }
+        scrollChatToBottom();
+    }
+
+    private void scrollChatToBottom() {
+        if (lvApiChat == null || chatMessages.isEmpty()) return;
+        lvApiChat.post(() -> lvApiChat.setSelection(chatMessages.size() - 1));
+    }
+
+    private void clearApiChat() {
+        chatMessages.clear();
+        apiHistory.clear();
+        pendingApiMessage = null;
+        refreshChat();
+        showNoticeBadge("API 대화를 비웠습니다");
+        logAction("API 대화 기록을 비웠습니다");
+    }
+
+    private void addHistoryTurn(String role, String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        apiHistory.add(new GeminiApiJson.Turn(role, text.trim()));
+        while (apiHistory.size() > GeminiApiJson.MAX_HISTORY_TURNS) {
+            apiHistory.remove(0);
+        }
+    }
+
+    /** API 모드: 즉시 GeminiApiClient로 전송 → 채팅 버블 + 응답 시간 배지 + 자막 카드 + TTS 연동 */
+    private void sendToApi(String prompt, Uri photoUri, boolean isLiveTranslate) {
+        if (!apiConfig.hasApiKey() || apiConfig.getApiKey().trim().isEmpty()) {
+            showApiBadge("API 키 필요");
+            showNoticeBadge("⚙ 설정에서 Gemini API 키를 입력하세요");
+            logAction("API 오류: API 키가 설정되지 않았습니다.");
+            if (isLiveTranslate) {
+                pendingLiveTranslation = false;
+                cancelLiveTimeout();
+                showLiveSubtitle(pendingLiveSourceText, "API 키를 설정하세요");
+                maybeResumeStandby(400);
+            } else {
+                showSettingsDialog();
+            }
+            return;
+        }
+
+        final String displayText = isLiveTranslate && !pendingLiveSourceText.isEmpty()
+                ? "🌐 " + pendingLiveSourceText : prompt;
+        chatMessages.add(ChatMessage.user(displayText, photoUri == null ? null : photoUri.toString()));
+        final ChatMessage pendingMsg = ChatMessage.geminiPending();
+        pendingApiMessage = pendingMsg;
+        chatMessages.add(pendingMsg);
+        refreshChat();
+
+        List<GeminiApiJson.Turn> historySnapshot = new ArrayList<>(apiHistory);
+        GeminiApiClient.generate(this, prompt, photoUri, historySnapshot, new GeminiApiClient.Callback() {
+            @Override
+            public void onSuccess(String text, long latencyMs) {
+                String cleaned = text == null ? "" : text.trim();
+                String latencyLabel = GeminiApiJson.formatLatencyMs(latencyMs);
+                showApiBadge("API · " + latencyLabel);
+                pendingMsg.pending = false;
+                pendingMsg.text = cleaned;
+                pendingMsg.latencyLabel = latencyLabel;
+                if (pendingApiMessage == pendingMsg) pendingApiMessage = null;
+                if (!isLiveTranslate) {
+                    addHistoryTurn("user", photoUri != null ? (prompt + " [사진]") : prompt);
+                    addHistoryTurn("model", cleaned);
+                } else {
+                    logAction("API 번역 (" + latencyLabel + "): " + shorten(cleaned, 40));
+                }
+                refreshChat();
+                if (!isLiveTranslate) showNoticeBadge("API 응답 · " + latencyLabel);
+                onGeminiResponse(cleaned);
+            }
+
+            @Override
+            public void onError(String message, long latencyMs) {
+                String label = GeminiApiJson.formatLatencyMs(latencyMs);
+                String safeMessage = message == null || message.trim().isEmpty() ? "API 요청 실패" : message.trim();
+                showApiBadge("API · 오류");
+                pendingMsg.pending = false;
+                pendingMsg.text = "⚠ " + safeMessage;
+                pendingMsg.latencyLabel = label;
+                if (pendingApiMessage == pendingMsg) pendingApiMessage = null;
+                refreshChat();
+                logAction("API 오류: " + safeMessage);
+                if (isLiveTranslate) {
+                    pendingLiveTranslation = false;
+                    cancelLiveTimeout();
+                    showLiveSubtitle(pendingLiveSourceText, safeMessage);
+                    maybeResumeStandby(400);
+                } else {
+                    showNoticeBadge("API 오류: " + shorten(safeMessage, 32));
+                }
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ v1.7 Z4 설정 시트
+
+    private void showSettingsDialog() {
+        if (settingsDialog != null && settingsDialog.isShowing()) {
+            settingsDialog.dismiss();
+        }
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(R.layout.dialog_settings);
+        settingsDialog = dialog;
+
+        final EditText etApiKey = dialog.findViewById(R.id.etSettingsApiKey);
+        final EditText etModel = dialog.findViewById(R.id.etSettingsModel);
+        final EditText etSystemPrompt = dialog.findViewById(R.id.etSettingsSystemPrompt);
+        final CheckBox cbDesktopUa = dialog.findViewById(R.id.cbDesktopUa);
+        final TextView tvKeyState = dialog.findViewById(R.id.tvSettingsKeyState);
+        final TextView tvStatus = dialog.findViewById(R.id.tvSettingsStatus);
+
+        final boolean hasKey = apiConfig.hasApiKey();
+        tvKeyState.setText(hasKey
+                ? "● API 키 저장됨 (AndroidKeyStore AES-GCM 암호화 · 변경하려면 새 키를 입력)"
+                : "○ API 키 미설정 · Gemini API 키(AIza…)를 입력하세요");
+        etModel.setText(apiConfig.getModelId());
+        etSystemPrompt.setText(apiConfig.getSystemPrompt());
+        cbDesktopUa.setChecked(apiConfig.isDesktopUaEnabled());
+        tvStatus.setText("현재 모드: " + (currentMode == ApiConfigStore.AiMode.API ? "API" : "WebView")
+                + " · 모델 " + apiConfig.getModelId()
+                + (hasKey ? " · 키 저장됨" : " · 키 없음"));
+
+        dialog.findViewById(R.id.btnPresetFlash).setOnClickListener(v -> etModel.setText(ApiConfigStore.MODEL_PRESETS[0]));
+        dialog.findViewById(R.id.btnPresetPro).setOnClickListener(v -> etModel.setText(ApiConfigStore.MODEL_PRESETS[1]));
+        dialog.findViewById(R.id.btnPreset20).setOnClickListener(v -> etModel.setText(ApiConfigStore.MODEL_PRESETS[2]));
+        dialog.findViewById(R.id.btnSettingsClose).setOnClickListener(v -> dialog.dismiss());
+        dialog.findViewById(R.id.btnSettingsClearChat).setOnClickListener(v -> {
+            clearApiChat();
+            Toast.makeText(this, "API 대화를 비웠습니다.", Toast.LENGTH_SHORT).show();
+        });
+        dialog.findViewById(R.id.btnSettingsSave).setOnClickListener(v -> {
+            String keyInput = etApiKey.getText().toString().trim();
+            boolean keyChanged = false;
+            if (!keyInput.isEmpty()) {
+                if (!apiConfig.saveApiKey(keyInput)) {
+                    Toast.makeText(this, "API 키 암호화 저장에 실패했습니다.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                keyChanged = true;
+            } else if (!apiConfig.hasApiKey()) {
+                Toast.makeText(this, "API 키를 입력하세요.", Toast.LENGTH_SHORT).show();
+                etApiKey.requestFocus();
+                return;
+            }
+            String modelInput = GeminiApiJson.normalizeModelId(etModel.getText().toString());
+            if (!GeminiApiJson.isValidModelId(modelInput)) {
+                Toast.makeText(this, "모델 ID 형식이 올바르지 않습니다.", Toast.LENGTH_SHORT).show();
+                etModel.requestFocus();
+                return;
+            }
+            apiConfig.setModelId(modelInput);
+            apiConfig.setSystemPrompt(etSystemPrompt.getText().toString());
+            boolean desktopBefore = apiConfig.isDesktopUaEnabled();
+            boolean desktopNow = cbDesktopUa.isChecked();
+            if (desktopNow != desktopBefore) {
+                apiConfig.setDesktopUaEnabled(desktopNow);
+                GeminiBridge.applyUserAgent(this, webGemini, desktopNow);
+            }
+            dialog.dismiss();
+            updateModeUi();
+            showNoticeBadge("설정 저장됨 · " + apiConfig.getModelId());
+            Toast.makeText(this, "설정을 저장했습니다.", Toast.LENGTH_SHORT).show();
+            logAction("설정 저장: 모델 " + apiConfig.getModelId()
+                    + (keyChanged ? " · API 키 암호화 저장" : "")
+                    + (desktopNow != desktopBefore ? " · 데스크톱 UA " + (desktopNow ? "ON" : "OFF") : ""));
+        });
+
+        dialog.setOnShowListener(d -> {
+            // API 31+ backdrop blur on the canvas layer; API 28~30 dim fallback
+            GlassUiHelper.applyGlassBlur(canvasLayer, 16f);
+            if (modalScrim != null) {
+                modalScrim.setVisibility(View.VISIBLE);
+                modalScrim.setAlpha(android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+                        ? 0.25f : 0.55f);
+            }
+            GlassUiHelper.attachGlassTap(dialog.findViewById(R.id.btnSettingsSave));
+            GlassUiHelper.attachGlassTap(dialog.findViewById(R.id.btnSettingsClearChat));
+            GlassUiHelper.attachGlassTap(dialog.findViewById(R.id.btnSettingsClose));
+            GlassUiHelper.attachGlassTap(dialog.findViewById(R.id.btnPresetFlash));
+            GlassUiHelper.attachGlassTap(dialog.findViewById(R.id.btnPresetPro));
+            GlassUiHelper.attachGlassTap(dialog.findViewById(R.id.btnPreset20));
+            applySheetBottomInset(dialog);
+        });
+        dialog.setOnDismissListener(d -> {
+            GlassUiHelper.clearGlassBlur(canvasLayer);
+            if (modalScrim != null) modalScrim.setVisibility(View.GONE);
+            settingsDialog = null;
+        });
+
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            window.setGravity(Gravity.BOTTOM);
+            window.setDimAmount(0f);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+    }
+
+    /** Keep the settings sheet clear of the navigation bar / gesture bar. */
+    private void applySheetBottomInset(Dialog dialog) {
+        Window window = dialog.getWindow();
+        if (window == null) return;
+        View decor = window.getDecorView();
+        decor.setOnApplyWindowInsetsListener((v, insets) -> {
+            int bottom;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                bottom = insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom;
+            } else {
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            v.setPadding(0, 0, 0, Math.max(0, bottom));
+            return insets;
+        });
+        decor.requestApplyInsets();
     }
 
     // ------------------------------------------------------------------ 상주 바 (퀵 독 · 토글)
@@ -702,7 +1173,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         lastSentPrompt = prompt;
         lastSpokenResponse = "";
         showLiveSubtitle(heard, "번역 중…");
-        GeminiBridge.sendToInAppGemini(this, webGemini, null, prompt, false);
+        dispatchGlassInput(prompt, null, true);
         scheduleLiveTimeout();
         logAction("실시간 번역 (" + VoiceCommandRouter.liveTranslateTarget(heard, liveTranslateMode)
                 + "): " + shorten(heard, 30));
@@ -809,7 +1280,11 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         findViewById(R.id.btnTranslate).setOnClickListener(v -> runPromptWithPhoto(GeminiBridge.PROMPT_TRANSLATE));
         findViewById(R.id.btnRecognize).setOnClickListener(v -> runPromptWithPhoto(GeminiBridge.PROMPT_RECOGNIZE));
 
-        findViewById(R.id.btnReloadWeb).setOnClickListener(v -> webGemini.reload());
+        findViewById(R.id.btnReloadWeb).setOnClickListener(v -> {
+            if (currentMode != ApiConfigStore.AiMode.WEBVIEW) switchMode(ApiConfigStore.AiMode.WEBVIEW);
+            GeminiBridge.reloadGemini(webGemini);
+            logAction("Gemini WebView 새로고침 (/app)");
+        });
     }
 
     private void setupMemoryTab() {
@@ -1545,6 +2020,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             ivPreview.setImageURI(photoUri);
         } catch (Exception ignored) {
         }
+        showNoticeBadge(bleTransport != null && bleTransport.isM88Device() ? "M88 사진 수신됨" : "사진 수신됨");
         speak("글래스 사진을 받았습니다.");
         if (PhotoAutoPolicy.shouldAutoSend(photoAutoMode)) {
             analyzeNextM88Photo = false;
@@ -1949,9 +2425,15 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             voiceHelper.stopListening();
         }
         // v1.3 상주 유지: onPause에서 webGemini.pauseTimers()를 호출하지 않는다.
-        // 로그인 세션(쿠키)만 플러시해 다음 실행 때도 로그인 상태를 유지한다.
+        // v1.7: 로그인 세션(쿠키)을 onPause·onStop 모두에서 플러시해 다음 실행 때도 로그인 상태를 유지한다.
         GeminiBridge.flushCookies();
         super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        GeminiBridge.flushCookies();
+        super.onStop();
     }
 
     private void capturePhoto() {
@@ -2179,7 +2661,11 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             tts.stop();
             tts.shutdown();
         }
+        if (settingsDialog != null && settingsDialog.isShowing()) {
+            settingsDialog.dismiss();
+        }
         GeminiBridge.setResponseListener(null);
+        GeminiBridge.setLoginStateListener(null);
         GeminiBridge.release();
         super.onDestroy();
     }

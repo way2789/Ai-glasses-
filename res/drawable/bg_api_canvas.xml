@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.7 API mode chat canvas: deep blue-slate gradient -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="135"
+                android:startColor="#0A1020"
+                android:centerColor="#142442"
+                android:endColor="#080D19"
+                android:type="linear" />
+        </shape>
+    </item>
+    <item android:top="-160dp" android:left="120dp" android:right="-120dp" android:bottom="380dp">
+        <shape android:shape="oval">
+            <gradient
+                android:gradientRadius="280dp"
+                android:startColor="#4D60A5FA"
+                android:centerColor="#1A60A5FA"
+                android:endColor="#00000000"
+                android:type="radial" />
+        </shape>
+    </item>
+    <item android:top="380dp" android:left="-120dp" android:right="100dp" android:bottom="-160dp">
+        <shape android:shape="oval">
+            <gradient
+                android:gradientRadius="300dp"
+                android:startColor="#3D8B5CF6"
+                android:centerColor="#148B5CF6"
+                android:endColor="#00000000"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>
