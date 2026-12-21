@@ -1,10 +1,34 @@
 # AI Glass Companion (`com.way2789.aiglass`)
 
-중국산 AI 글래스 연동 안드로이드 컴패니언 앱 (`v1.5`, `versionCode 6`).
+중국산 AI 글래스 연동 안드로이드 컴패니언 앱 (`v1.6`, `versionCode 7`).
+M88 AI 스마트 글래스(HeyCyan / Oudmon 플랫폼)의 BLE 프로토콜을 기본 지원합니다.
 Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리나 Gemini API 키 없이 순수 Android SDK로 동작합니다.
 
 - **APK 다운로드**: [`dist/AIGlassCompanion.apk`](https://github.com/way2789/Ai-glasses-/raw/main/dist/AIGlassCompanion.apk)
 - **버전 정보(앱 내 업데이트 확인용)**: [`dist/version.json`](https://raw.githubusercontent.com/way2789/Ai-glasses-/main/dist/version.json)
+
+## v1.6 변경사항 — M88(HeyCyan) BLE 프로토콜 연동
+- **대상 기기**: M88 AI 스마트 글래스(HeyCyan / Oudmon 플랫폼). BLE 스캔 목록에서 `M88`, `M88_...`, `M88 Pro`, `M88Pro` 이름의 기기를 `[M88 추천]`으로 라벨링하고 목록 맨 위에 우선 표시합니다(`HeyCyanProtocol.isM88DeviceName`, 대소문자 무시). 그 외 일반 BLE 기기도 기존처럼 함께 표시됩니다.
+- **순수 Java 프로토콜 모듈 (`core/HeyCyanProtocol.java`)**:
+  - **프레이밍 (`0xBC`)**: `[0] 0xBC` magic · `[1] cmdId` · `[2..3] payloadLength(uint16 LE)` · `[4..5] CRC16/MODBUS(payload)(uint16 LE; 빈 payload는 0xFF 0xFF)` · `[6..] payload`.
+  - **CRC16/MODBUS**: 초기값 `0xFFFF`, reflected polynomial `0xA001`, payload 바이트에만 계산 (`crc16Modbus`). 표준 체크값 `"123456789" → 0x4B37` 검증. 참고로 일부 문서가 take photo(`02 01 01`)의 CRC를 `0x5510`으로 적지만, 이 알고리즘으로 계산하면 `0x5010`(LE 바이트 `10 50`)이며 테스트는 `0x5010`을 검증합니다.
+  - **`PacketAssembler`**: BLE notify 청크를 이어 붙여 `0xBC` 감지 → `[2..3]` 길이로 `total = payloadLen + 6`까지 버퍼링 → CRC 검증 후 `Packet` 목록 반환. 알 수 없는 cmdId·CRC 불일치·가짜 `0xBC`는 1바이트씩 밀어 재동기화하며, 청크 경계에 걸친 `0xBC`·헤더도 처리합니다.
+  - **명령 빌더**: `takePhoto`(`02 01 01`), `takeAiPhoto`(`02 01 06 02 02 02`), `startVideo`/`stopVideo`(`02 01 02`/`03`), `startAudio`/`stopAudio`(`08`/`0C`), `startSpeech`/`stopSpeech`(`07`/`0B`), `startTranslate`/`stopTranslate`(`12`/`13`), `findDevice`(`0D`), `queryMediaCount`(`02 04`), `queryBattery`(`0x42`), `queryDeviceInfo`(`0x43`), `syncTime`(`0x40` LE32), `heartbeat`(`0x45`), `requestThumbnail`(`0xFD` 빈 payload).
+  - **응답 파서**: `parseBattery` → `BatteryStatus(level, charging)`, `parseMediaCount` → `MediaCount(images, videos, records)`(`02 04` 헤더 유/무 모두), `parseDeviceInfo` → 펌웨어 문자열(뒤쪽 NUL 제거), `isAiPhotoCapturedEvent`(`0x73` `02 00 0C ...`), `isMicStartedEvent`(`03 01`), `ThumbnailAssembler`(5바이트 헤더 뒤 `FF D8`~`FF D9` JPEG 추출, 여러 패킷·SOI 경계 분할 대응).
+- **`BleGlassesTransport` M88 연동**:
+  - `onServicesDiscovered`에서 **de5bf728 Serial Port**(`de5bf72a` write / `de5bf729` notify)를 우선 선택하고, 없으면 **6e40fff0 Nordic UART**(`6e400002`/`6e400003`), 그다음 **7905fff0 QCSDK**(`7905fff1`/`7905fff2`)로 폴백합니다. notify는 CCCD `0x2902`로 구독하며, 기존 `subscribeCharacteristic` · `writeCommand` · `onNotificationReceived` · AGPH 사진 훅은 그대로 호환됩니다.
+  - 연결 시 MTU 247 요청, 0xBC 패킷은 MTU 기반(최대 244B)으로 청크 분할해 `WRITE_NO_RESPONSE` 순차 전송 큐(`45ms` 간격)로 보냅니다.
+  - 알림 구독이 끝나면 **SYNC_TIME · BATTERY · DEVICE_INFO · MEDIA_COUNT를 자동 전송**하고, 연결 중에는 **15초마다 HEARTBEAT**를 보냅니다.
+  - 제어 메서드: `sendTakePhoto()`, `sendTakeAiPhoto()`, `sendStartVideo()`, `sendStopVideo()`, `sendStartAudio()`, `sendStopAudio()`, `sendStartSpeech()`, `sendStopSpeech()`, `sendFindDevice()`, `sendRequestThumbnail()`, `queryBattery()`, `queryDeviceInfo()`, `queryMediaCount()`, `sendSyncTime()` 등.
+  - 응답 처리: `0x42` 배터리 → `onBatteryStatus(level, charging)` 콜백, `0x43` → `onDeviceInfo`, `0x41` dataType 4 → `onMediaCount`, `0x59` GPT_UPLOAD 마이크 오디오 프레임 → `onAudioStreamFrame(payloadLength, totalFrames)` 훅(디코더 확장 포인트). `0x73` AI 사진 촬영 완료(`02 00 0C ...`) 이벤트를 받으면 `0xFD` 빈 payload로 썸네일을 자동 요청합니다.
+  - **`0xFD` JPEG 썸네일 → 자동 Gemini**: 수신한 `0xFD` payload(5바이트 헤더 + JPEG)를 모아 SOI~EOI JPEG가 완성되면 `cacheDir/glass_photos/glass_<ts>.jpg`에 저장하고 `ApkFileProvider`(`content://com.way2789.aiglass.apkprovider/glass_photo/...`) URI로 `onPhotoReceived(Uri)`를 호출해 v1.5의 자동 Gemini 분석/번역 파이프라인에 그대로 연결합니다.
+- **UI 연동 (`activity_main.xml`, `MainActivity`)**:
+  - 상단(독 상태 줄) `tvGlassBadge`에 M88 연결 시 배터리 잔량을 표시합니다: `● M88 · 85%` (충전 중이면 `⚡`). 연결 직후 배터리 응답 전에는 `● M88 연결됨`.
+  - BLE 탭에 `M88 (HeyCyan) 글래스 제어` 카드를 추가: `M88 AI 사진(즉시 분석)` · `일반 사진` · `녹화 시작/중지` · `녹음 시작/중지` · `기기 찾기(비프)` · `배터리 새로고침` 버튼과 배터리·펌웨어·미디어 개수·채널을 보여주는 `tvM88Status`.
+  - `M88 AI 사진(즉시 분석)`으로 요청한 사진은 사진 자동 모드가 꺼져 있어도 썸네일이 도착하면 바로 Gemini 설명 분석으로 전송합니다.
+  - BLE 연결 상태 배지는 상태 문구가 아니라 트랜스포트의 실제 연결 상태(`isConnected()`, `isM88Connected()`)를 따르도록 정리했고, `ON_BLE_CONNECT` 루틴은 연결 전환 시 1회만 실행됩니다.
+- **테스트**: `HeyCyanProtocolTest` 추가(CRC16 표준 체크값·takePhoto 패킷·빈 payload `FF FF`·syncTime LE32·명령 payload·패킷 왕복/손상/가짜 매직 재동기화·조각 재조립·300B 대용량 패킷·배터리/미디어/펌웨어 파싱·`0x73` 이벤트·`0xFD` JPEG 조립(헤더/분할/SOI 경계/EOI 뒤 쓰레기)·M88 이름 판별).
+- **버전**: `versionCode 7`, `versionName 1.6`.
 
 ## v1.5 변경사항 — UI 다듬기 & 기능 4종 추가
 - **리퀴드 글래스 컴팩트 플로팅 독 (접기/펼치기)** (`res/layout/activity_main.xml`, `MainActivity`):
@@ -68,7 +92,7 @@ Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리�
    - **Gemini(상주 기본 화면)**: 앱 내 `WebView` (`https://gemini.google.com/app`, 구글 계정 로그인 유지, `onShowFileChooser` 사진 첨부, 외부 앱 스킴 차단, 응답 자동 TTS)
    - **홈(오버레이)**: 캡처 미리보기, 사진 촬영·동영상 녹화·음성 녹음(AAC `.m4a`), 핸즈프리 음성 명령(`SpeechRecognizer` + `TTS`), 인앱 Gemini 즉시 분석 버튼
    - **기억(오버레이)**: 온디바이스 `MemoryStore` (`memories.json`) — 메모/음성 기억 저장, 내용·날짜·시각 실시간 검색(`core/MemoryLogic`), 탭 시 TTS 읽어주기, 길게 눌러 삭제, 마크다운 내보내기(공유·복사·파일 저장)
-   - **BLE(오버레이)**: `BleGlassesTransport` — 주변 BLE 글래스 스캔(10초), GATT 서비스/캐릭터리스틱 UUID 전체 덤프 및 복사, CCCD `0x2902` Notify/Indicate 구독, `writeCommand` 패킷 전송, BLE 이미지 패킷 수신 훅(`onPhotoReceived`), `BluetoothAudioRouter` HFP/BLE 통화 오디오 라우팅
+   - **BLE(오버레이, v1.6)**: `BleGlassesTransport` + `core/HeyCyanProtocol` — M88(HeyCyan) 0xBC/CRC16 프로토콜 채널(de5bf728 우선, 6e40fff0/7905fff0 폴백) 자동 선택, SYNC_TIME/BATTERY/DEVICE_INFO/MEDIA_COUNT 핸드셰이크 + 15초 HEARTBEAT, AI 사진(0xFD 썸네일 → 자동 Gemini 분석) · 일반 사진 · 녹화 · 녹음 · 기기 찾기 · 배터리 새로고침, 배터리 잔량 배지, GATT UUID 전체 덤프 및 복사, CCCD `0x2902` Notify/Indicate 구독, `writeCommand` 패킷 전송, 기존 AGPH 이미지 패킷 수신 훅(`onPhotoReceived`), `BluetoothAudioRouter` HFP/BLE 통화 오디오 라우팅
    - **루틴(오버레이, v1.4)**: `RoutineStore` + `core/RoutineLogic` — 매일 지정 시각 · 글래스 연결 시 · 앱 시작 시 · 수동 실행 트리거와 Gemini 질문 / 기억 요약 / 모드 프리셋 / TTS 안내 동작을 조합한 루틴 등록·목록·즉시 실행·켜기/끄기·삭제, `AlarmManager` + 포그라운드 1분 체크 + 알림 폴백
    - **상주 독(v1.5)**: 접기/펼치기 리퀴드 글래스 컴팩트 플로팅 독(사진·음성·번역·실시간 통역·썸네일·▲/▼) + 펼침 영역(앞 설명·글자 인식·기억·BLE·루틴, `음성 대기` / `사진 자동` / `응답 읽기` / `실시간 번역` 토글, 목표 언어 선택, 빠른 질문 칩, 최근 사진 재전송) + 상태 배지(글래스 연결·Gemini 상주·활성 모드) + 플로팅 실시간 번역 자막 카드
 2. **Gemini 연동 (API 키 없음, 전부 앱 안에서 해결)**
@@ -81,7 +105,7 @@ Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리�
 ## 빌드 방법 (Gradle 없음)
 ```bash
 cd work/ai-glass-companion
-bash test/run_tests.sh       # 순수 Java 코어 테스트 (GeminiWebPolicy, VoiceCommandRouter, PhotoAutoPolicy, ResponseTextPolicy, RoutineLogic, QuickPromptLogic, MemoryLogic, LiveTranslateLogic)
+bash test/run_tests.sh       # 순수 Java 코어 테스트 (GeminiWebPolicy, VoiceCommandRouter, PhotoAutoPolicy, ResponseTextPolicy, RoutineLogic, QuickPromptLogic, MemoryLogic, LiveTranslateLogic, HeyCyanProtocol)
 bash build.sh                 # dist/AIGlassCompanion.apk 생성 및 서명 + downloads/AIGlassCompanion.apk 복사
 ```
 - 툴체인: `/workspace/.local/apkbuild` (JDK 17, Android SDK 34, `aapt2` / `javac` / `d8` / `zipalign` / `apksigner`)

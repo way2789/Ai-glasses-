@@ -188,6 +188,13 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private boolean dockExpandedVisible = false;
     private boolean bleConnected = false;
 
+    // v1.6: M88 (HeyCyan) BLE 제어 상태
+    private Button btnM88AiPhoto, btnM88Photo, btnM88Video, btnM88Audio, btnM88Find, btnM88Battery;
+    private TextView tvM88Status;
+    private boolean m88VideoRecording = false;
+    private boolean m88AudioRecording = false;
+    private boolean analyzeNextM88Photo = false;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -952,27 +959,47 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         bleAdapter = new ArrayAdapter<>(this, R.layout.item_glass_list, android.R.id.text1, bleLabels);
         lvBleDevices.setAdapter(bleAdapter);
 
+        // v1.6: M88(HeyCyan) 전용 제어 버튼
+        btnM88AiPhoto = findViewById(R.id.btnM88AiPhoto);
+        btnM88Photo = findViewById(R.id.btnM88Photo);
+        btnM88Video = findViewById(R.id.btnM88Video);
+        btnM88Audio = findViewById(R.id.btnM88Audio);
+        btnM88Find = findViewById(R.id.btnM88Find);
+        btnM88Battery = findViewById(R.id.btnM88Battery);
+        tvM88Status = findViewById(R.id.tvM88Status);
+        updateM88Buttons();
+        refreshM88StatusText();
+
         bleTransport.setUiListener(new BleGlassesTransport.BleUiListener() {
             @Override
             public void onDeviceDiscovered(BluetoothDevice device, String displayLabel) {
-                bleDevices.add(device);
-                bleLabels.add(displayLabel);
+                // v1.6: [M88 추천] 기기를 목록 맨 위에 우선 표시
+                if (displayLabel != null && displayLabel.startsWith("[M88 추천]")) {
+                    bleDevices.add(0, device);
+                    bleLabels.add(0, displayLabel);
+                } else {
+                    bleDevices.add(device);
+                    bleLabels.add(displayLabel);
+                }
                 bleAdapter.notifyDataSetChanged();
             }
 
             @Override
             public void onConnectionState(String statusText) {
                 tvTransportStatus.setText("BLE: " + statusText);
-                boolean connected = statusText != null && statusText.startsWith("연결됨");
-                bleConnected = connected;
-                if (tvGlassBadge != null) {
-                    tvGlassBadge.setText(connected ? "● 글래스 연결됨" : "○ 글래스 미연결");
-                    tvGlassBadge.setBackgroundResource(connected
-                            ? R.drawable.bg_glass_chip_accent : R.drawable.bg_glass_pill);
-                    tvGlassBadge.setTextColor(connected ? 0xFFFFFFFF : 0xCCFFFFFF);
+                // v1.6: 상태 문구가 아니라 트랜스포트의 실제 연결 상태를 따른다.
+                boolean nowConnected = bleTransport.isConnected();
+                boolean wasConnected = bleConnected;
+                bleConnected = nowConnected;
+                if (!nowConnected) {
+                    m88VideoRecording = false;
+                    m88AudioRecording = false;
                 }
-                // v1.4: 글래스(BLE) 연결 성공 시 ON_BLE_CONNECT 루틴 자동 실행
-                if (connected) {
+                updateGlassBadge();
+                updateM88Buttons();
+                refreshM88StatusText();
+                // v1.4: 글래스(BLE) 연결 성공 시 ON_BLE_CONNECT 루틴 자동 실행 (연결 전환 시 1회)
+                if (nowConnected && !wasConnected) {
                     mainHandler.postDelayed(() -> runEventRoutines(RoutineLogic.Trigger.ON_BLE_CONNECT, "글래스 연결"), 300);
                 }
             }
@@ -980,6 +1007,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             @Override
             public void onGattDumpReady(String uuidReport) {
                 tvGattUuids.setText(uuidReport);
+                updateGlassBadge();
+                refreshM88StatusText();
             }
 
             @Override
@@ -991,6 +1020,32 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             public void onPhotoReceived(Uri photoUri) {
                 // v1.3: 글래스에서 넘어온 사진도 폰 카메라 촬영과 같은 자동 처리 파이프라인으로 보낸다.
                 MainActivity.this.onPhotoReceived(photoUri);
+            }
+
+            @Override
+            public void onBatteryStatus(int level, boolean charging) {
+                updateGlassBadge();
+                refreshM88StatusText();
+                logAction("M88 배터리: " + level + "%" + (charging ? " (충전 중)" : ""));
+            }
+
+            @Override
+            public void onDeviceInfo(String deviceInfo) {
+                refreshM88StatusText();
+                logAction("M88 펌웨어: " + shorten(deviceInfo, 60));
+            }
+
+            @Override
+            public void onMediaCount(int images, int videos, int records) {
+                refreshM88StatusText();
+                logAction("M88 미디어: 사진 " + images + " · 영상 " + videos + " · 녹음 " + records);
+            }
+
+            @Override
+            public void onAudioStreamFrame(int payloadLength, long totalFrames) {
+                if (totalFrames == 1 || totalFrames % 48 == 0) {
+                    logAction("M88 마이크 스트림 수신 중… (" + totalFrames + "프레임, " + payloadLength + "B)");
+                }
             }
         });
 
@@ -1015,6 +1070,119 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 Toast.makeText(this, "GATT UUID 리포트를 복사했습니다.", Toast.LENGTH_SHORT).show();
             }
         });
+
+        // v1.6: M88 AI 사진(0x41 02 01 06 02 02 02 → 0x73 촬영 완료 → 0xFD 썸네일 → 자동 Gemini 분석)
+        btnM88AiPhoto.setOnClickListener(v -> {
+            if (!requireM88Connection()) return;
+            if (bleTransport.sendTakeAiPhoto()) {
+                analyzeNextM88Photo = true;
+                logAction("M88 AI 사진 촬영 요청 · 썸네일(0xFD) 수신 시 즉시 Gemini 분석");
+            }
+        });
+        btnM88Photo.setOnClickListener(v -> {
+            if (!requireM88Connection()) return;
+            bleTransport.sendTakePhoto();
+        });
+        btnM88Video.setOnClickListener(v -> {
+            if (!requireM88Connection()) return;
+            if (!m88VideoRecording) {
+                if (bleTransport.sendStartVideo()) m88VideoRecording = true;
+            } else {
+                if (bleTransport.sendStopVideo()) m88VideoRecording = false;
+            }
+            updateM88Buttons();
+        });
+        btnM88Audio.setOnClickListener(v -> {
+            if (!requireM88Connection()) return;
+            if (!m88AudioRecording) {
+                if (bleTransport.sendStartAudio()) m88AudioRecording = true;
+            } else {
+                if (bleTransport.sendStopAudio()) m88AudioRecording = false;
+            }
+            updateM88Buttons();
+        });
+        btnM88Find.setOnClickListener(v -> {
+            if (!requireM88Connection()) return;
+            bleTransport.sendFindDevice();
+        });
+        btnM88Battery.setOnClickListener(v -> {
+            if (!requireM88Connection()) return;
+            bleTransport.queryBattery();
+            bleTransport.queryDeviceInfo();
+            bleTransport.queryMediaCount();
+            logAction("M88 배터리·펌웨어·미디어 정보 새로고침 요청");
+        });
+    }
+
+    // ------------------------------------------------------------------ v1.6 M88 (HeyCyan) UI
+
+    private boolean requireM88Connection() {
+        if (bleTransport != null && bleTransport.isM88Connected()) return true;
+        Toast.makeText(this, "M88 글래스에 먼저 연결하세요. (BLE 탭에서 [M88 추천] 기기 선택)", Toast.LENGTH_SHORT).show();
+        logAction("M88 글래스 미연결 · BLE 탭에서 M88 기기를 먼저 선택하세요.");
+        return false;
+    }
+
+    /** 상단(독 상태 줄) 글래스 배지: M88 연결 시 배터리 잔량(● M88 · 85%)을 표시한다. */
+    private void updateGlassBadge() {
+        if (tvGlassBadge == null) return;
+        boolean connected = bleConnected && bleTransport != null && bleTransport.isConnected();
+        if (!connected) {
+            tvGlassBadge.setText("○ 글래스 미연결");
+            tvGlassBadge.setBackgroundResource(R.drawable.bg_glass_pill);
+            tvGlassBadge.setTextColor(0xCCFFFFFF);
+            return;
+        }
+        boolean m88 = bleTransport.isM88Device();
+        int level = bleTransport.getLastBatteryLevel();
+        String text;
+        if (m88) {
+            if (level >= 0) {
+                text = "● M88 · " + level + "%" + (bleTransport.isCharging() ? " ⚡" : "");
+            } else {
+                text = "● M88 연결됨";
+            }
+        } else {
+            text = (level >= 0) ? ("● 글래스 · " + level + "%") : "● 글래스 연결됨";
+        }
+        tvGlassBadge.setText(text);
+        tvGlassBadge.setBackgroundResource(R.drawable.bg_glass_chip_accent);
+        tvGlassBadge.setTextColor(0xFFFFFFFF);
+    }
+
+    private void updateM88Buttons() {
+        if (btnM88Video != null) btnM88Video.setText(m88VideoRecording ? "녹화 중지" : "녹화 시작");
+        if (btnM88Audio != null) btnM88Audio.setText(m88AudioRecording ? "녹음 중지" : "녹음 시작");
+    }
+
+    /** BLE 탭 M88 카드의 배터리·펌웨어·미디어 상태 문구를 갱신한다. */
+    private void refreshM88StatusText() {
+        if (tvM88Status == null || bleTransport == null) return;
+        if (!bleTransport.isM88Connected()) {
+            tvM88Status.setText("M88(HeyCyan) 미연결 · BLE 스캔 후 [M88 추천] 기기를 선택하세요.");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        int level = bleTransport.getLastBatteryLevel();
+        if (level >= 0) {
+            sb.append("배터리 ").append(level).append('%');
+            if (bleTransport.isCharging()) sb.append(" ⚡충전 중");
+        } else {
+            sb.append("배터리 확인 중…");
+        }
+        String info = bleTransport.getDeviceInfoText();
+        if (info != null && !info.isEmpty()) {
+            sb.append('\n').append("펌웨어: ").append(shorten(info, 80));
+        }
+        String media = bleTransport.getMediaSummary();
+        if (media != null && !media.isEmpty()) {
+            sb.append('\n').append("미디어: ").append(media);
+        }
+        String channel = bleTransport.getHeyCyanChannelLabel();
+        if (channel != null && !channel.isEmpty()) {
+            sb.append('\n').append("채널: ").append(channel);
+        }
+        tvM88Status.setText(sb.toString());
     }
 
     // ------------------------------------------------------------------ 루틴 (v1.4)
@@ -1379,7 +1547,13 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         }
         speak("글래스 사진을 받았습니다.");
         if (PhotoAutoPolicy.shouldAutoSend(photoAutoMode)) {
+            analyzeNextM88Photo = false;
             autoSendPhoto(photoUri);
+        } else if (analyzeNextM88Photo) {
+            // v1.6: 'M88 AI 사진(즉시 분석)' 버튼으로 요청한 사진은 자동 모드가 꺼져 있어도 바로 분석한다.
+            analyzeNextM88Photo = false;
+            logAction("M88 AI 사진 → 즉시 Gemini 분석");
+            sendPromptToInAppGemini(photoUri, GeminiBridge.PROMPT_DESCRIBE);
         } else {
             logAction("글래스 사진 수신 완료. 퀵 독에서 번역/앞 설명을 누르세요.");
         }

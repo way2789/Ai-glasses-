@@ -1,6 +1,6 @@
 {
-  "versionCode": 6,
-  "versionName": "1.5",
+  "versionCode": 7,
+  "versionName": "1.6",
   "apkUrl": "https://github.com/way2789/Ai-glasses-/raw/main/dist/AIGlassCompanion.apk",
-  "notes": "v1.5: 리퀴드 글래스 컴팩트 독(접기/펼치기), 실시간 연속 번역 자막+TTS, 사진 썸네일 재전송, 빠른 질문 칩, 기억 검색·내보내기"
+  "notes": "v1.6: M88(HeyCyan) BLE 프로토콜 연동 — 0xBC/CRC16 프레이밍, AI 사진(0xFD 썸네일→자동 Gemini 분석), 사진·녹화·녹음·기기 찾기 제어, 배터리 잔량 배지(● M88 · 85%), 펌웨어·미디어 상태 표시"
 }
