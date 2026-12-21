@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v1.7 Z4 settings modal sheet: API key (masked) · model ID · system prompt · desktop UA · clear chat -->
+<!-- v1.8 iOS dark settings modal sheet (opaque #24262B -> #1C1C1E): API key (masked) · model ID · system prompt · desktop UA · clear chat -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -12,9 +12,9 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:paddingStart="20dp"
-        android:paddingTop="18dp"
+        android:paddingTop="20dp"
         android:paddingEnd="20dp"
-        android:paddingBottom="22dp">
+        android:paddingBottom="24dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -27,151 +27,151 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="⚙ 설정"
-                android:textColor="#FFFFFF"
-                android:textSize="17sp"
+                android:textColor="#FFFFFFFF"
+                android:textSize="18sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnSettingsClose"
                 android:layout_width="34dp"
-                android:layout_height="32dp"
+                android:layout_height="34dp"
                 android:background="@drawable/bg_glass_capsule"
                 android:minWidth="0dp"
                 android:padding="0dp"
                 android:text="✕"
                 android:textAllCaps="false"
-                android:textColor="#FFFFFF"
+                android:textColor="#FFFFFFFF"
                 android:textSize="12sp" />
         </LinearLayout>
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="18dp"
             android:text="Gemini REST API"
-            android:textColor="#B3FFFFFF"
+            android:textColor="#FF8E8E93"
             android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="10dp"
             android:text="API 키 (x-goog-api-key · 마스킹 입력 · AndroidKeyStore AES-GCM 암호화 저장)"
-            android:textColor="#CCFFFFFF"
+            android:textColor="#FFA1A1A6"
             android:textSize="11sp" />
 
         <EditText
             android:id="@+id/etSettingsApiKey"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="5dp"
-            android:background="@drawable/bg_glass_input"
+            android:layout_height="46dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_glass_input_box"
             android:hint="AIza… (저장된 키는 표시되지 않습니다)"
             android:inputType="textPassword"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
             android:singleLine="true"
-            android:textColor="#FFFFFF"
-            android:textColorHint="#99FFFFFF"
+            android:textColor="#FFFFFFFF"
+            android:textColorHint="#FF8E8E93"
             android:textSize="13sp" />
 
         <TextView
             android:id="@+id/tvSettingsKeyState"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:paddingStart="6dp"
+            android:layout_marginTop="6dp"
+            android:paddingStart="4dp"
             android:text="API 키 미설정"
-            android:textColor="#99FFFFFF"
+            android:textColor="#FF8E8E93"
             android:textSize="10sp" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="14dp"
             android:text="모델 ID (프리셋 선택 또는 직접 입력)"
-            android:textColor="#CCFFFFFF"
+            android:textColor="#FFA1A1A6"
             android:textSize="11sp" />
 
         <EditText
             android:id="@+id/etSettingsModel"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="5dp"
-            android:background="@drawable/bg_glass_input"
+            android:layout_height="46dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_glass_input_box"
             android:hint="gemini-2.5-flash"
             android:inputType="text"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
             android:singleLine="true"
-            android:textColor="#FFFFFF"
-            android:textColorHint="#99FFFFFF"
+            android:textColor="#FFFFFFFF"
+            android:textColorHint="#FF8E8E93"
             android:textSize="13sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="8dp"
             android:orientation="horizontal">
 
             <Button
                 android:id="@+id/btnPresetFlash"
                 android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_marginEnd="4dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_glass_chip"
                 android:minWidth="0dp"
                 android:padding="0dp"
                 android:text="2.5 Flash"
                 android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:textSize="10sp" />
+                android:textColor="#FFFFFFFF"
+                android:textSize="11sp" />
 
             <Button
                 android:id="@+id/btnPresetPro"
                 android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_marginStart="4dp"
-                android:layout_marginEnd="4dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_glass_chip"
                 android:minWidth="0dp"
                 android:padding="0dp"
                 android:text="2.5 Pro"
                 android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:textSize="10sp" />
+                android:textColor="#FFFFFFFF"
+                android:textSize="11sp" />
 
             <Button
                 android:id="@+id/btnPreset20"
                 android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_marginStart="4dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_glass_chip"
                 android:minWidth="0dp"
                 android:padding="0dp"
                 android:text="2.0 Flash"
                 android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:textSize="10sp" />
+                android:textColor="#FFFFFFFF"
+                android:textSize="11sp" />
         </LinearLayout>
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="14dp"
             android:text="시스템 프롬프트"
-            android:textColor="#CCFFFFFF"
+            android:textColor="#FFA1A1A6"
             android:textSize="11sp" />
 
         <EditText
             android:id="@+id/etSettingsSystemPrompt"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
+            android:layout_marginTop="6dp"
             android:background="@drawable/bg_glass_input_box"
             android:gravity="top|start"
             android:hint="Gemini에게 내릴 기본 지시 (비우면 기본 프롬프트 사용)"
@@ -179,50 +179,51 @@
             android:maxLines="5"
             android:minLines="3"
             android:padding="12dp"
-            android:textColor="#FFFFFF"
-            android:textColorHint="#99FFFFFF"
+            android:textColor="#FFFFFFFF"
+            android:textColorHint="#FF8E8E93"
             android:textSize="12sp" />
 
         <CheckBox
             android:id="@+id/cbDesktopUa"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="12dp"
+            android:buttonTint="#FF0A84FF"
             android:text="WebView 데스크톱 UA 모드 (X11; Linux x86_64)"
-            android:textColor="#E6FFFFFF"
-            android:textSize="12sp" />
+            android:textColor="#FFEBEBF5"
+            android:textSize="13sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="16dp"
             android:orientation="horizontal">
 
             <Button
                 android:id="@+id/btnSettingsSave"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_marginEnd="5dp"
+                android:layout_height="46dp"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_glass_capsule_accent"
                 android:minWidth="0dp"
                 android:text="저장"
                 android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:textSize="13sp"
+                android:textColor="#FFFFFFFF"
+                android:textSize="14sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnSettingsClearChat"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_marginStart="5dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="6dp"
                 android:layout_weight="1.3"
                 android:background="@drawable/bg_glass_capsule"
                 android:minWidth="0dp"
                 android:text="API 대화 비우기"
                 android:textAllCaps="false"
-                android:textColor="#FFFFFF"
+                android:textColor="#FFFF453A"
                 android:textSize="12sp" />
         </LinearLayout>
 
@@ -230,10 +231,10 @@
             android:id="@+id/tvSettingsStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="12dp"
             android:lineSpacingExtra="2dp"
             android:text="현재 모드: WebView"
-            android:textColor="#B3FFFFFF"
+            android:textColor="#FF8E8E93"
             android:textSize="10sp" />
     </LinearLayout>
 </ScrollView>

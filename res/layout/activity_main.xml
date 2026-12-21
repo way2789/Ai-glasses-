@@ -1,22 +1,208 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v1.7 Apple Liquid Glass Z-layer floating shell
-     Z0 canvas (webGemini <-> apiChatContainer + overlay panels)
-     Z1 floating top status capsule + Z1-b status badges
-     Z2 live subtitle card / Z3 compact+expanded dock + bottom nav
-     Z4 settings bottom sheet (dialog_settings.xml) -->
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- v1.8 Apple iOS dark 3-tier stacked layout (opaque, zero overlap, zero see-through)
+     1) topOverlay   — fixed top bar: M88 badge · [Web | API] segmented switch · v1.8 업데이트 · ⚙ 설정 + status badges
+     2) canvasLayer  — middle content host (0dp, weight=1): exactly ONE of WebView / API chat / 홈 / 기억 / 루틴 / BLE is VISIBLE
+     3) bottomShell  — fixed bottom: live subtitle card + compact/expanded dock + tab bar
+     All surfaces use fully opaque iOS dark tones (#0B0D13 · #1C1C1E · #24262B · #2C2C2E). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_ambient_liquid">
+    android:background="@drawable/bg_ios_dark"
+    android:orientation="vertical">
 
-    <!-- ============ Z0 + overlays (blurred behind modal sheets) ============ -->
+    <!-- ==================== 1) 상단 바 (고정 · 본문과 절대 안 겹침) ==================== -->
+    <LinearLayout
+        android:id="@+id/topOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="12dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="8dp">
+
+        <LinearLayout
+            android:id="@+id/topStatusBar"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:background="@drawable/bg_glass_pill"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="6dp">
+
+            <!-- 좌: M88 연결 / 배터리 배지 -->
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvGlassBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_glass_chip"
+                    android:ellipsize="end"
+                    android:maxWidth="96dp"
+                    android:paddingStart="9dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="9dp"
+                    android:paddingBottom="4dp"
+                    android:singleLine="true"
+                    android:text="○ 글래스 미연결"
+                    android:textColor="#FFEBEBF5"
+                    android:textSize="10sp" />
+            </LinearLayout>
+
+            <!-- 중앙: [Web | API] iOS 세그먼트 스위치 -->
+            <LinearLayout
+                android:id="@+id/llModeSegment"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:background="@drawable/bg_segment"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="2dp">
+
+                <Button
+                    android:id="@+id/btnModeWeb"
+                    android:layout_width="40dp"
+                    android:layout_height="30dp"
+                    android:background="@drawable/bg_segment_active"
+                    android:minWidth="0dp"
+                    android:padding="0dp"
+                    android:text="Web"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnModeApi"
+                    android:layout_width="40dp"
+                    android:layout_height="30dp"
+                    android:background="@android:color/transparent"
+                    android:minWidth="0dp"
+                    android:padding="0dp"
+                    android:text="API"
+                    android:textAllCaps="false"
+                    android:textColor="#FFA1A1A6"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- 우: v1.8 · 업데이트 + ⚙ 설정 -->
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical|end"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnCheckUpdate"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:background="@drawable/bg_glass_capsule"
+                    android:minWidth="0dp"
+                    android:paddingStart="9dp"
+                    android:paddingEnd="9dp"
+                    android:text="v1.8 · 업데이트"
+                    android:textAllCaps="false"
+                    android:textColor="#FF0A84FF"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnSettings"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/bg_glass_capsule"
+                    android:contentDescription="설정"
+                    android:minWidth="0dp"
+                    android:padding="0dp"
+                    android:text="⚙"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="15sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 상태 배지 줄 (필요할 때만 채워짐): 로그인 필요 / API 배지 / 일시적 알림 -->
+        <LinearLayout
+            android:id="@+id/badgeRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp">
+
+            <Button
+                android:id="@+id/btnLoginBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:background="@drawable/bg_glass_chip_accent"
+                android:minWidth="0dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:text="로그인 필요 → 바로 로그인"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvApiBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_glass_chip"
+                android:paddingStart="11dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="11dp"
+                android:paddingBottom="5dp"
+                android:singleLine="true"
+                android:text="API · 1.1s"
+                android:textColor="#FFFFFFFF"
+                android:textSize="10sp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvNoticeBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_glass_chip"
+                android:ellipsize="end"
+                android:maxWidth="240dp"
+                android:paddingStart="11dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="11dp"
+                android:paddingBottom="5dp"
+                android:singleLine="true"
+                android:textColor="#FFEBEBF5"
+                android:textSize="10sp"
+                android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- ==================== 2) 중앙 본문 (남은 높이 전부 · 선택된 뷰 1개만 VISIBLE) ==================== -->
     <FrameLayout
         android:id="@+id/canvasLayer"
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:paddingStart="12dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="8dp">
 
-        <!-- TAB Gemini canvas: resident WebView OR API chat (never destroyed, only GONE) -->
+        <!-- TAB Gemini: 상주 WebView OR API 채팅 (동시에 하나만 VISIBLE, WebView는 GONE이어도 파괴되지 않음) -->
         <FrameLayout
             android:id="@+id/tabGeminiWeb"
             android:layout_width="match_parent"
@@ -25,7 +211,8 @@
             <WebView
                 android:id="@+id/webGemini"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent" />
+                android:layout_height="match_parent"
+                android:background="@color/ios_bg" />
 
             <LinearLayout
                 android:id="@+id/apiChatContainer"
@@ -33,18 +220,20 @@
                 android:layout_height="match_parent"
                 android:background="@drawable/bg_api_canvas"
                 android:orientation="vertical"
+                android:padding="6dp"
                 android:visibility="gone">
 
                 <TextView
                     android:id="@+id/tvApiEmpty"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="24dp"
-                    android:layout_marginEnd="24dp"
+                    android:layout_marginStart="18dp"
+                    android:layout_marginTop="24dp"
+                    android:layout_marginEnd="18dp"
                     android:gravity="center"
-                    android:lineSpacingExtra="4dp"
+                    android:lineSpacingExtra="6dp"
                     android:text="API 모드&#10;질문을 입력하거나 사진을 찍어 보세요.&#10;⚙ 설정에서 Gemini API 키를 입력하세요."
-                    android:textColor="#B3FFFFFF"
+                    android:textColor="#FF8E8E93"
                     android:textSize="13sp" />
 
                 <ListView
@@ -54,21 +243,19 @@
                     android:layout_weight="1"
                     android:clipToPadding="false"
                     android:divider="#00000000"
-                    android:dividerHeight="2dp"
+                    android:dividerHeight="4dp"
                     android:listSelector="@android:color/transparent"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp"
                     android:scrollbars="none" />
             </LinearLayout>
         </FrameLayout>
 
-        <!-- TAB 홈 (오버레이) -->
+        <!-- TAB 홈 -->
         <ScrollView
             android:id="@+id/tabHome"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_marginStart="10dp"
-            android:layout_marginTop="64dp"
-            android:layout_marginEnd="10dp"
-            android:layout_marginBottom="136dp"
             android:background="@drawable/bg_glass_panel"
             android:scrollbars="none"
             android:visibility="gone">
@@ -77,7 +264,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="12dp">
+                android:padding="16dp">
 
                 <!-- 최근 촬영 사진 미리보기 -->
                 <LinearLayout
@@ -91,16 +278,16 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="캡처 미리보기"
-                        android:textColor="#E6FFFFFF"
-                        android:textSize="13sp"
+                        android:textColor="#FFFFFFFF"
+                        android:textSize="14sp"
                         android:textStyle="bold" />
 
                     <ImageView
                         android:id="@+id/ivPreview"
                         android:layout_width="match_parent"
                         android:layout_height="180dp"
-                        android:layout_marginTop="10dp"
-                        android:background="#26000000"
+                        android:layout_marginTop="12dp"
+                        android:background="@color/ios_fill"
                         android:contentDescription="촬영 미리보기"
                         android:scaleType="centerCrop" />
 
@@ -108,9 +295,10 @@
                         android:id="@+id/tvActionLog"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
+                        android:layout_marginTop="12dp"
+                        android:lineSpacingExtra="3dp"
                         android:text="버튼을 눌러 촬영, 녹음, 음성 명령, Gemini 분석을 시작하세요."
-                        android:textColor="#CCFFFFFF"
+                        android:textColor="#FFA1A1A6"
                         android:textSize="12sp" />
                 </LinearLayout>
 
@@ -118,7 +306,7 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="14dp"
                     android:background="@drawable/bg_glass_card"
                     android:orientation="vertical"
                     android:padding="16dp">
@@ -127,14 +315,14 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="글래스 기본 제어"
-                        android:textColor="#E6FFFFFF"
-                        android:textSize="13sp"
+                        android:textColor="#FFFFFFFF"
+                        android:textSize="14sp"
                         android:textStyle="bold" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
+                        android:layout_marginTop="12dp"
                         android:orientation="horizontal">
 
                         <Button
@@ -146,7 +334,7 @@
                             android:background="@drawable/bg_glass_capsule_accent"
                             android:text="사진 찍기"
                             android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
+                            android:textColor="#FFFFFFFF"
                             android:textSize="13sp"
                             android:textStyle="bold" />
 
@@ -159,7 +347,7 @@
                             android:background="@drawable/bg_glass_capsule"
                             android:text="녹화"
                             android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
+                            android:textColor="#FFFFFFFF"
                             android:textSize="13sp" />
                     </LinearLayout>
 
@@ -178,7 +366,7 @@
                             android:background="@drawable/bg_glass_capsule"
                             android:text="녹음 시작/중지"
                             android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
+                            android:textColor="#FFFFFFFF"
                             android:textSize="13sp" />
 
                         <Button
@@ -190,7 +378,7 @@
                             android:background="@drawable/bg_glass_capsule"
                             android:text="음성 명령 / 기억"
                             android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
+                            android:textColor="#FFFFFFFF"
                             android:textSize="13sp" />
                     </LinearLayout>
                 </LinearLayout>
@@ -199,7 +387,7 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="14dp"
                     android:background="@drawable/bg_glass_card"
                     android:orientation="vertical"
                     android:padding="16dp">
@@ -208,19 +396,19 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Gemini 즉시 분석 (WebView · API 모드 자동)"
-                        android:textColor="#E6FFFFFF"
-                        android:textSize="13sp"
+                        android:textColor="#FFFFFFFF"
+                        android:textSize="14sp"
                         android:textStyle="bold" />
 
                     <Button
                         android:id="@+id/btnDescribe"
                         android:layout_width="match_parent"
                         android:layout_height="46dp"
-                        android:layout_marginTop="10dp"
+                        android:layout_marginTop="12dp"
                         android:background="@drawable/bg_glass_capsule_accent"
                         android:text="앞 상황 설명 (&quot;이 앞에 뭐가 있어?&quot;)"
                         android:textAllCaps="false"
-                        android:textColor="#FFFFFF"
+                        android:textColor="#FFFFFFFF"
                         android:textSize="13sp"
                         android:textStyle="bold" />
 
@@ -239,7 +427,7 @@
                             android:background="@drawable/bg_glass_capsule"
                             android:text="번역"
                             android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
+                            android:textColor="#FFFFFFFF"
                             android:textSize="13sp" />
 
                         <Button
@@ -251,22 +439,18 @@
                             android:background="@drawable/bg_glass_capsule"
                             android:text="글자·사물 인식"
                             android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
+                            android:textColor="#FFFFFFFF"
                             android:textSize="13sp" />
                     </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>
 
-        <!-- TAB 기억하기 (MemoryStore) 오버레이 -->
+        <!-- TAB 기억하기 (MemoryStore) -->
         <LinearLayout
             android:id="@+id/tabMemory"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_marginStart="10dp"
-            android:layout_marginTop="64dp"
-            android:layout_marginEnd="10dp"
-            android:layout_marginBottom="136dp"
             android:background="@drawable/bg_glass_panel"
             android:orientation="vertical"
             android:padding="16dp"
@@ -275,15 +459,15 @@
             <EditText
                 android:id="@+id/etMemorySearch"
                 android:layout_width="match_parent"
-                android:layout_height="42dp"
+                android:layout_height="44dp"
                 android:background="@drawable/bg_glass_input"
                 android:hint="검색: 날짜·내용·키워드 (예: 12-21 우유)"
                 android:imeOptions="actionSearch"
                 android:paddingStart="16dp"
                 android:paddingEnd="16dp"
                 android:singleLine="true"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#99FFFFFF"
+                android:textColor="#FFFFFFFF"
+                android:textColorHint="#FF8E8E93"
                 android:textSize="13sp" />
 
             <LinearLayout
@@ -295,51 +479,51 @@
                 <EditText
                     android:id="@+id/etMemoryInput"
                     android:layout_width="0dp"
-                    android:layout_height="42dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="8dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_glass_input"
                     android:hint="기억할 내용 입력..."
                     android:paddingStart="16dp"
                     android:paddingEnd="16dp"
                     android:singleLine="true"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#99FFFFFF"
+                    android:textColor="#FFFFFFFF"
+                    android:textColorHint="#FF8E8E93"
                     android:textSize="13sp" />
 
                 <Button
                     android:id="@+id/btnSaveMemory"
                     android:layout_width="wrap_content"
-                    android:layout_height="42dp"
+                    android:layout_height="44dp"
                     android:background="@drawable/bg_glass_capsule_accent"
                     android:minWidth="0dp"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
+                    android:paddingStart="18dp"
+                    android:paddingEnd="18dp"
                     android:text="저장"
                     android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
-                    android:textSize="12sp"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="8dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <Button
                     android:id="@+id/btnExportMemories"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
+                    android:layout_height="38dp"
                     android:background="@drawable/bg_glass_capsule"
                     android:minWidth="0dp"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
                     android:text="내보내기 (공유·복사·저장)"
                     android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#FFFFFFFF"
                     android:textSize="11sp" />
 
                 <TextView
@@ -351,7 +535,7 @@
                     android:gravity="end"
                     android:singleLine="true"
                     android:text="표시 0 / 전체 0개"
-                    android:textColor="#B3FFFFFF"
+                    android:textColor="#FF8E8E93"
                     android:textSize="11sp" />
             </LinearLayout>
 
@@ -359,114 +543,110 @@
                 android:id="@+id/lvMemories"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="10dp"
                 android:layout_weight="1"
                 android:divider="#00000000"
-                android:dividerHeight="4dp" />
+                android:dividerHeight="6dp" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="8dp"
                 android:text="항목 탭: TTS 읽어주기  |  길게 누르기: 삭제  |  검색어는 내용·날짜·시각에 모두 적용"
-                android:textColor="#B3FFFFFF"
+                android:textColor="#FF8E8E93"
                 android:textSize="10sp" />
         </LinearLayout>
 
-        <!-- TAB 루틴 (v1.4) 오버레이 -->
+        <!-- TAB 루틴 (v1.4) -->
         <LinearLayout
             android:id="@+id/tabRoutine"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_marginStart="10dp"
-            android:layout_marginTop="64dp"
-            android:layout_marginEnd="10dp"
-            android:layout_marginBottom="136dp"
             android:background="@drawable/bg_glass_panel"
             android:orientation="vertical"
-            android:padding="14dp"
+            android:padding="16dp"
             android:visibility="gone">
 
             <EditText
                 android:id="@+id/etRoutineTitle"
                 android:layout_width="match_parent"
-                android:layout_height="42dp"
+                android:layout_height="44dp"
                 android:background="@drawable/bg_glass_input"
                 android:hint="루틴 이름 (예: 아침 브리핑)"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:singleLine="true"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#99FFFFFF"
+                android:textColor="#FFFFFFFF"
+                android:textColorHint="#FF8E8E93"
                 android:textSize="13sp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="8dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <Spinner
                     android:id="@+id/spRoutineTrigger"
                     android:layout_width="0dp"
-                    android:layout_height="42dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="8dp"
                     android:layout_weight="1" />
 
                 <Button
                     android:id="@+id/btnRoutineTime"
                     android:layout_width="wrap_content"
-                    android:layout_height="42dp"
+                    android:layout_height="44dp"
                     android:background="@drawable/bg_glass_capsule"
                     android:minWidth="0dp"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
                     android:text="매일 07:30"
                     android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#FFFFFFFF"
                     android:textSize="12sp" />
             </LinearLayout>
 
             <Spinner
                 android:id="@+id/spRoutineAction"
                 android:layout_width="match_parent"
-                android:layout_height="42dp"
-                android:layout_marginTop="6dp" />
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="8dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <EditText
                     android:id="@+id/etRoutinePayload"
                     android:layout_width="0dp"
-                    android:layout_height="42dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="8dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_glass_input"
                     android:hint="실행 내용 (예: 오늘 날씨랑 중요한 일 짧게 브리핑해 줘)"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
                     android:singleLine="true"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#99FFFFFF"
+                    android:textColor="#FFFFFFFF"
+                    android:textColorHint="#FF8E8E93"
                     android:textSize="12sp" />
 
                 <Button
                     android:id="@+id/btnAddRoutine"
                     android:layout_width="wrap_content"
-                    android:layout_height="42dp"
+                    android:layout_height="44dp"
                     android:background="@drawable/bg_glass_capsule_accent"
                     android:minWidth="0dp"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
                     android:text="루틴 추가"
                     android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#FFFFFFFF"
                     android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -475,29 +655,25 @@
                 android:id="@+id/lvRoutines"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="10dp"
                 android:layout_weight="1"
                 android:divider="#00000000"
-                android:dividerHeight="4dp" />
+                android:dividerHeight="6dp" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="6dp"
                 android:text="항목 탭: 즉시 실행  |  길게 누르기: 켜기/끄기·삭제  |  음성: '루틴 아침 브리핑 실행'"
-                android:textColor="#B3FFFFFF"
+                android:textColor="#FF8E8E93"
                 android:textSize="10sp" />
         </LinearLayout>
 
-        <!-- TAB BLE 글래스 스캔 & GATT UUID 오버레이 -->
+        <!-- TAB BLE 글래스 스캔 & GATT UUID -->
         <LinearLayout
             android:id="@+id/tabBle"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_marginStart="10dp"
-            android:layout_marginTop="64dp"
-            android:layout_marginEnd="10dp"
-            android:layout_marginBottom="136dp"
             android:background="@drawable/bg_glass_panel"
             android:orientation="vertical"
             android:padding="16dp"
@@ -511,26 +687,26 @@
                 <Button
                     android:id="@+id/btnBleScan"
                     android:layout_width="0dp"
-                    android:layout_height="42dp"
+                    android:layout_height="44dp"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_glass_capsule_accent"
                     android:text="BLE 스캔 시작"
                     android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#FFFFFFFF"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <Button
                     android:id="@+id/btnCopyUuid"
                     android:layout_width="0dp"
-                    android:layout_height="42dp"
+                    android:layout_height="44dp"
                     android:layout_marginStart="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_glass_capsule"
                     android:text="UUID 전체 복사"
                     android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#FFFFFFFF"
                     android:textSize="12sp" />
             </LinearLayout>
 
@@ -538,7 +714,7 @@
                 android:id="@+id/lvBleDevices"
                 android:layout_width="match_parent"
                 android:layout_height="96dp"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="10dp"
                 android:divider="#00000000"
                 android:dividerHeight="4dp" />
 
@@ -546,23 +722,23 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="10dp"
                 android:background="@drawable/bg_glass_card"
                 android:orientation="vertical"
-                android:padding="10dp">
+                android:padding="12dp">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="M88 (HeyCyan) 글래스 제어"
-                    android:textColor="#FFFFFF"
-                    android:textSize="12sp"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
                     android:orientation="horizontal">
 
                     <Button
@@ -577,7 +753,7 @@
                         android:paddingEnd="2dp"
                         android:text="M88 AI 사진(즉시 분석)"
                         android:textAllCaps="false"
-                        android:textColor="#FFFFFF"
+                        android:textColor="#FFFFFFFF"
                         android:textSize="10sp"
                         android:textStyle="bold" />
 
@@ -593,14 +769,14 @@
                         android:paddingEnd="2dp"
                         android:text="일반 사진"
                         android:textAllCaps="false"
-                        android:textColor="#FFFFFF"
+                        android:textColor="#FFFFFFFF"
                         android:textSize="10sp" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="6dp"
                     android:orientation="horizontal">
 
                     <Button
@@ -615,7 +791,7 @@
                         android:paddingEnd="2dp"
                         android:text="녹화 시작"
                         android:textAllCaps="false"
-                        android:textColor="#FFFFFF"
+                        android:textColor="#FFFFFFFF"
                         android:textSize="10sp" />
 
                     <Button
@@ -630,14 +806,14 @@
                         android:paddingEnd="2dp"
                         android:text="녹음 시작"
                         android:textAllCaps="false"
-                        android:textColor="#FFFFFF"
+                        android:textColor="#FFFFFFFF"
                         android:textSize="10sp" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="6dp"
                     android:orientation="horizontal">
 
                     <Button
@@ -652,7 +828,7 @@
                         android:paddingEnd="2dp"
                         android:text="기기 찾기(비프)"
                         android:textAllCaps="false"
-                        android:textColor="#FFFFFF"
+                        android:textColor="#FFFFFFFF"
                         android:textSize="10sp" />
 
                     <Button
@@ -667,7 +843,7 @@
                         android:paddingEnd="2dp"
                         android:text="배터리 새로고침"
                         android:textAllCaps="false"
-                        android:textColor="#FFFFFF"
+                        android:textColor="#FFFFFFFF"
                         android:textSize="10sp" />
                 </LinearLayout>
 
@@ -675,18 +851,19 @@
                     android:id="@+id/tvM88Status"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
+                    android:lineSpacingExtra="2dp"
                     android:text="M88(HeyCyan) 미연결 · BLE 스캔 후 [M88 추천] 기기를 선택하세요."
-                    android:textColor="#CCE2E8F0"
+                    android:textColor="#FFA1A1A6"
                     android:textSize="10sp" />
             </LinearLayout>
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="10dp"
                 android:text="GATT 서비스 / 캐릭터리스틱 UUID"
-                android:textColor="#FFFFFF"
+                android:textColor="#FFFFFFFF"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
@@ -695,232 +872,46 @@
                 android:layout_height="0dp"
                 android:layout_marginTop="6dp"
                 android:layout_weight="1"
-                android:background="#26000000"
-                android:padding="10dp">
+                android:background="@drawable/bg_glass_input_box"
+                android:padding="12dp">
 
                 <TextView
                     android:id="@+id/tvGattUuids"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
+                    android:lineSpacingExtra="2dp"
                     android:text="기기를 선택하면 GATT 서비스 및 캐릭터리스틱 UUID가 여기에 표시됩니다."
-                    android:textColor="#D9E2E8F0"
+                    android:textColor="#FFA1A1A6"
                     android:textIsSelectable="true"
                     android:textSize="11sp" />
             </ScrollView>
         </LinearLayout>
     </FrameLayout>
 
-    <!-- Dim scrim behind modal sheets (also the API 28~30 fallback for backdrop blur) -->
-    <View
-        android:id="@+id/modalScrim"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="#66000000"
-        android:visibility="gone" />
-
-    <!-- ============ Z1 floating top status capsule + Z1-b badges ============ -->
-    <LinearLayout
-        android:id="@+id/topOverlay"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top"
-        android:layout_marginStart="8dp"
-        android:layout_marginTop="8dp"
-        android:layout_marginEnd="8dp"
-        android:orientation="vertical">
-
-        <LinearLayout
-            android:id="@+id/topStatusBar"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:background="@drawable/bg_glass_pill"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="8dp"
-            android:paddingEnd="6dp">
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/tvGlassBadge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_glass_pill"
-                    android:ellipsize="end"
-                    android:maxWidth="112dp"
-                    android:paddingStart="8dp"
-                    android:paddingTop="3dp"
-                    android:paddingEnd="8dp"
-                    android:paddingBottom="3dp"
-                    android:singleLine="true"
-                    android:text="○ 글래스 미연결"
-                    android:textColor="#E6FFFFFF"
-                    android:textSize="10sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/llModeSegment"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:background="@drawable/bg_segment"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:padding="2dp">
-
-                <Button
-                    android:id="@+id/btnModeWeb"
-                    android:layout_width="44dp"
-                    android:layout_height="30dp"
-                    android:background="@drawable/bg_glass_capsule_accent"
-                    android:minWidth="0dp"
-                    android:padding="0dp"
-                    android:text="Web"
-                    android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/btnModeApi"
-                    android:layout_width="44dp"
-                    android:layout_height="30dp"
-                    android:background="@android:color/transparent"
-                    android:minWidth="0dp"
-                    android:padding="0dp"
-                    android:text="API"
-                    android:textAllCaps="false"
-                    android:textColor="#CCFFFFFF"
-                    android:textSize="11sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:gravity="center_vertical|end"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnCheckUpdate"
-                    android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:background="@drawable/bg_glass_capsule_accent"
-                    android:minWidth="0dp"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp"
-                    android:text="v1.7 · 업데이트"
-                    android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/btnSettings"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="4dp"
-                    android:background="@drawable/bg_glass_capsule"
-                    android:contentDescription="설정"
-                    android:minWidth="0dp"
-                    android:padding="0dp"
-                    android:text="⚙"
-                    android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
-                    android:textSize="15sp" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Z1-b status badges: login-needed / API latency / transient notice -->
-        <LinearLayout
-            android:id="@+id/badgeRow"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="2dp"
-            android:paddingEnd="2dp">
-
-            <Button
-                android:id="@+id/btnLoginBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="32dp"
-                android:background="@drawable/bg_glass_chip_accent"
-                android:minWidth="0dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:text="로그인 필요 → 바로 로그인"
-                android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:textSize="11sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/tvApiBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:background="@drawable/bg_glass_pill"
-                android:paddingStart="10dp"
-                android:paddingTop="4dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="5dp"
-                android:singleLine="true"
-                android:text="API · 1.1s"
-                android:textColor="#FFFFFF"
-                android:textSize="10sp"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/tvNoticeBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:background="@drawable/bg_glass_pill"
-                android:ellipsize="end"
-                android:maxWidth="240dp"
-                android:paddingStart="10dp"
-                android:paddingTop="4dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="5dp"
-                android:singleLine="true"
-                android:textColor="#E6FFFFFF"
-                android:textSize="10sp"
-                android:visibility="gone" />
-        </LinearLayout>
-    </LinearLayout>
-
-    <!-- ============ Z2 subtitle card + Z3 floating dock + bottom nav ============ -->
+    <!-- ==================== 3) 자막 카드 + 하단 독 + 탭 바 (고정 · 본문과 절대 안 겹침) ==================== -->
     <LinearLayout
         android:id="@+id/bottomShell"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:layout_marginStart="8dp"
-        android:layout_marginEnd="8dp"
-        android:layout_marginBottom="8dp"
-        android:orientation="vertical">
+        android:orientation="vertical"
+        android:paddingStart="12dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="8dp">
 
-        <!-- v1.5 Z2: 실시간 번역 플로팅 자막 카드 -->
+        <!-- v1.5: 실시간 번역 자막 카드 (표시될 때만 중앙-독 사이 공간 차지) -->
         <LinearLayout
             android:id="@+id/cardLiveSubtitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="6dp"
+            android:layout_marginBottom="8dp"
             android:background="@drawable/bg_glass_subtitle"
-            android:elevation="14dp"
             android:orientation="vertical"
-            android:paddingStart="16dp"
-            android:paddingTop="10dp"
-            android:paddingEnd="10dp"
-            android:paddingBottom="14dp"
+            android:paddingStart="18dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="16dp"
             android:visibility="gone">
 
             <LinearLayout
@@ -937,34 +928,34 @@
                     android:ellipsize="end"
                     android:singleLine="true"
                     android:text="실시간 번역 · 한국어↔영어"
-                    android:textColor="#CCFFFFFF"
-                    android:textSize="11sp"
+                    android:textColor="#FF0A84FF"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <Button
                     android:id="@+id/btnLiveSubtitleReplay"
                     android:layout_width="wrap_content"
-                    android:layout_height="30dp"
+                    android:layout_height="32dp"
                     android:background="@drawable/bg_glass_capsule"
                     android:minWidth="0dp"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
                     android:text="다시 듣기"
                     android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#FFFFFFFF"
                     android:textSize="10sp" />
 
                 <Button
                     android:id="@+id/btnLiveSubtitleClose"
                     android:layout_width="34dp"
-                    android:layout_height="30dp"
-                    android:layout_marginStart="4dp"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="6dp"
                     android:background="@drawable/bg_glass_capsule"
                     android:minWidth="0dp"
                     android:padding="0dp"
                     android:text="✕"
                     android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#FFFFFFFF"
                     android:textSize="12sp" />
             </LinearLayout>
 
@@ -972,37 +963,38 @@
                 android:id="@+id/tvLiveSource"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="8dp"
                 android:ellipsize="end"
                 android:maxLines="3"
                 android:text=""
-                android:textColor="#CCFFFFFF"
+                android:textColor="#FFA1A1A6"
                 android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/tvLiveTranslation"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="6dp"
                 android:ellipsize="end"
                 android:maxLines="6"
+                android:lineSpacingExtra="3dp"
                 android:text=""
-                android:textColor="#FFFFFF"
+                android:textColor="#FFFFFFFF"
                 android:textSize="22sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Z3 컴팩트/확장 플로팅 글래스 독 -->
+        <!-- v1.8 컴팩트/확장 하단 독 -->
         <LinearLayout
             android:id="@+id/dockContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_glass_dock"
             android:orientation="vertical"
-            android:paddingStart="10dp"
-            android:paddingTop="8dp"
-            android:paddingEnd="10dp"
-            android:paddingBottom="8dp">
+            android:paddingStart="12dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="10dp">
 
             <!-- 컴팩트 한 줄: 사진 · 질문 입력 · 전송 · 마이크 · 펼치기 -->
             <LinearLayout
@@ -1021,14 +1013,14 @@
                     android:padding="0dp"
                     android:text="📷"
                     android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#FFFFFFFF"
                     android:textSize="15sp" />
 
                 <ImageView
                     android:id="@+id/ivDockThumb"
                     android:layout_width="34dp"
                     android:layout_height="34dp"
-                    android:layout_marginStart="4dp"
+                    android:layout_marginStart="6dp"
                     android:background="@drawable/bg_photo_thumb"
                     android:clipToOutline="true"
                     android:contentDescription="최근 사진 썸네일"
@@ -1039,18 +1031,18 @@
                     android:id="@+id/etDockQuestion"
                     android:layout_width="0dp"
                     android:layout_height="40dp"
-                    android:layout_marginStart="6dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_marginEnd="8dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_glass_input"
                     android:hint="질문 입력…"
                     android:imeOptions="actionSend"
                     android:inputType="text"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
                     android:singleLine="true"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#99FFFFFF"
+                    android:textColor="#FFFFFFFF"
+                    android:textColorHint="#FF8E8E93"
                     android:textSize="13sp" />
 
                 <Button
@@ -1063,35 +1055,35 @@
                     android:padding="0dp"
                     android:text="➤"
                     android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#FFFFFFFF"
                     android:textSize="13sp" />
 
                 <Button
                     android:id="@+id/btnDockVoice"
                     android:layout_width="36dp"
                     android:layout_height="36dp"
-                    android:layout_marginStart="4dp"
+                    android:layout_marginStart="6dp"
                     android:background="@drawable/bg_glass_capsule"
                     android:contentDescription="음성 입력"
                     android:minWidth="0dp"
                     android:padding="0dp"
                     android:text="🎤"
                     android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#FFFFFFFF"
                     android:textSize="14sp" />
 
                 <Button
                     android:id="@+id/btnDockToggle"
                     android:layout_width="36dp"
                     android:layout_height="36dp"
-                    android:layout_marginStart="4dp"
+                    android:layout_marginStart="6dp"
                     android:background="@drawable/bg_glass_capsule"
                     android:contentDescription="독 접기/펼치기"
                     android:minWidth="0dp"
                     android:padding="0dp"
                     android:text="▼"
                     android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#FFFFFFFF"
                     android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -1108,7 +1100,7 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="7dp"
+                    android:layout_marginTop="10dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -1116,31 +1108,31 @@
                         android:id="@+id/tvResidentBadge"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:background="@drawable/bg_glass_pill"
-                        android:paddingStart="9dp"
-                        android:paddingTop="2dp"
-                        android:paddingEnd="9dp"
+                        android:background="@drawable/bg_glass_chip"
+                        android:paddingStart="10dp"
+                        android:paddingTop="3dp"
+                        android:paddingEnd="10dp"
                         android:paddingBottom="3dp"
                         android:singleLine="true"
                         android:text="● Gemini 상주"
-                        android:textColor="#CCFFFFFF"
+                        android:textColor="#FFEBEBF5"
                         android:textSize="10sp" />
 
                     <TextView
                         android:id="@+id/tvActiveModeChip"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="4dp"
+                        android:layout_marginStart="6dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_glass_pill"
+                        android:background="@drawable/bg_glass_chip"
                         android:ellipsize="end"
                         android:gravity="center_vertical"
-                        android:paddingStart="9dp"
-                        android:paddingTop="2dp"
-                        android:paddingEnd="9dp"
+                        android:paddingStart="10dp"
+                        android:paddingTop="3dp"
+                        android:paddingEnd="10dp"
                         android:paddingBottom="3dp"
                         android:singleLine="true"
-                        android:textColor="#FFFFFF"
+                        android:textColor="#FFFFFFFF"
                         android:textSize="10sp"
                         android:visibility="gone" />
                 </LinearLayout>
@@ -1149,7 +1141,7 @@
                 <HorizontalScrollView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
                     android:scrollbars="none">
 
                     <LinearLayout
@@ -1162,98 +1154,98 @@
                             android:id="@+id/btnDockDescribe"
                             android:layout_width="wrap_content"
                             android:layout_height="34dp"
-                            android:layout_marginEnd="4dp"
+                            android:layout_marginEnd="6dp"
                             android:background="@drawable/bg_glass_capsule"
                             android:minWidth="0dp"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="12dp"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
                             android:text="앞 설명"
                             android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
+                            android:textColor="#FFFFFFFF"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnDockTranslate"
                             android:layout_width="wrap_content"
                             android:layout_height="34dp"
-                            android:layout_marginEnd="4dp"
+                            android:layout_marginEnd="6dp"
                             android:background="@drawable/bg_glass_capsule"
                             android:minWidth="0dp"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="12dp"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
                             android:text="번역"
                             android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
+                            android:textColor="#FFFFFFFF"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnDockRecognize"
                             android:layout_width="wrap_content"
                             android:layout_height="34dp"
-                            android:layout_marginEnd="4dp"
+                            android:layout_marginEnd="6dp"
                             android:background="@drawable/bg_glass_capsule"
                             android:minWidth="0dp"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="12dp"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
                             android:text="글자 인식"
                             android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
+                            android:textColor="#FFFFFFFF"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnDockLiveTranslate"
                             android:layout_width="wrap_content"
                             android:layout_height="34dp"
-                            android:layout_marginEnd="4dp"
+                            android:layout_marginEnd="6dp"
                             android:background="@drawable/bg_glass_capsule"
                             android:minWidth="0dp"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="12dp"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
                             android:text="실시간 통역"
                             android:textAllCaps="false"
-                            android:textColor="#CCFFFFFF"
+                            android:textColor="#FFEBEBF5"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnDockMemory"
                             android:layout_width="wrap_content"
                             android:layout_height="34dp"
-                            android:layout_marginEnd="4dp"
+                            android:layout_marginEnd="6dp"
                             android:background="@drawable/bg_glass_capsule"
                             android:minWidth="0dp"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="12dp"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
                             android:text="기억"
                             android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
+                            android:textColor="#FFFFFFFF"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnDockBle"
                             android:layout_width="wrap_content"
                             android:layout_height="34dp"
-                            android:layout_marginEnd="4dp"
+                            android:layout_marginEnd="6dp"
                             android:background="@drawable/bg_glass_capsule"
                             android:minWidth="0dp"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="12dp"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
                             android:text="BLE"
                             android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
+                            android:textColor="#FFFFFFFF"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnDockRoutine"
                             android:layout_width="wrap_content"
                             android:layout_height="34dp"
-                            android:layout_marginEnd="4dp"
+                            android:layout_marginEnd="6dp"
                             android:background="@drawable/bg_glass_capsule"
                             android:minWidth="0dp"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="12dp"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
                             android:text="루틴"
                             android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
+                            android:textColor="#FFFFFFFF"
                             android:textSize="11sp" />
 
                         <Button
@@ -1262,11 +1254,11 @@
                             android:layout_height="34dp"
                             android:background="@drawable/bg_glass_capsule"
                             android:minWidth="0dp"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="12dp"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
                             android:text="웹 새로고침"
                             android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
+                            android:textColor="#FFFFFFFF"
                             android:textSize="11sp" />
                     </LinearLayout>
                 </HorizontalScrollView>
@@ -1275,14 +1267,14 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
                     android:orientation="horizontal">
 
                     <Button
                         android:id="@+id/btnVoiceStandby"
                         android:layout_width="0dp"
                         android:layout_height="34dp"
-                        android:layout_marginEnd="4dp"
+                        android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_glass_capsule"
                         android:minWidth="0dp"
@@ -1290,7 +1282,7 @@
                         android:paddingEnd="4dp"
                         android:text="음성 대기 OFF"
                         android:textAllCaps="false"
-                        android:textColor="#CCFFFFFF"
+                        android:textColor="#FFEBEBF5"
                         android:textSize="10sp" />
 
                     <Button
@@ -1304,7 +1296,7 @@
                         android:paddingEnd="4dp"
                         android:text="사진 자동: 자동 설명"
                         android:textAllCaps="false"
-                        android:textColor="#FFFFFF"
+                        android:textColor="#FFFFFFFF"
                         android:textSize="10sp" />
                 </LinearLayout>
 
@@ -1312,14 +1304,14 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="6dp"
                     android:orientation="horizontal">
 
                     <Button
                         android:id="@+id/btnTtsRead"
                         android:layout_width="0dp"
                         android:layout_height="34dp"
-                        android:layout_marginEnd="4dp"
+                        android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_glass_capsule_accent"
                         android:minWidth="0dp"
@@ -1327,7 +1319,7 @@
                         android:paddingEnd="4dp"
                         android:text="응답 읽기 ON"
                         android:textAllCaps="false"
-                        android:textColor="#FFFFFF"
+                        android:textColor="#FFFFFFFF"
                         android:textSize="10sp" />
 
                     <Button
@@ -1341,7 +1333,7 @@
                         android:paddingEnd="4dp"
                         android:text="실시간 번역 OFF"
                         android:textAllCaps="false"
-                        android:textColor="#CCFFFFFF"
+                        android:textColor="#FFEBEBF5"
                         android:textSize="10sp" />
                 </LinearLayout>
 
@@ -1349,22 +1341,22 @@
                 <Button
                     android:id="@+id/btnLiveTranslateLang"
                     android:layout_width="match_parent"
-                    android:layout_height="32dp"
-                    android:layout_marginTop="4dp"
+                    android:layout_height="34dp"
+                    android:layout_marginTop="6dp"
                     android:background="@drawable/bg_glass_chip"
                     android:minWidth="0dp"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
                     android:text="목표 언어: 한국어↔영어 ▾"
                     android:textAllCaps="false"
-                    android:textColor="#E6FFFFFF"
+                    android:textColor="#FFEBEBF5"
                     android:textSize="11sp" />
 
                 <!-- 자주 쓰는 빠른 질문 칩 (가로 스크롤) -->
                 <HorizontalScrollView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="7dp"
+                    android:layout_marginTop="8dp"
                     android:scrollbars="none">
 
                     <LinearLayout
@@ -1380,14 +1372,14 @@
                     android:id="@+id/llPhotoThumbBar"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:background="@drawable/bg_glass_input"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_glass_input_box"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="6dp"
-                    android:paddingTop="6dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="6dp"
+                    android:paddingStart="8dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="8dp"
                     android:visibility="gone">
 
                     <ImageView
@@ -1402,7 +1394,7 @@
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="10dp"
+                        android:layout_marginStart="12dp"
                         android:layout_weight="1"
                         android:orientation="vertical">
 
@@ -1410,15 +1402,16 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="최근 사진"
-                            android:textColor="#B3FFFFFF"
+                            android:textColor="#FF8E8E93"
                             android:textSize="10sp" />
 
                         <TextView
                             android:id="@+id/tvPhotoThumbHint"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
                             android:text="이 사진으로 질문 ▸"
-                            android:textColor="#FFFFFF"
+                            android:textColor="#FFFFFFFF"
                             android:textSize="12sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -1428,34 +1421,36 @@
                     android:id="@+id/tvResidentStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="5dp"
+                    android:layout_marginTop="8dp"
                     android:paddingStart="4dp"
                     android:paddingEnd="4dp"
                     android:text="상주 Gemini 준비 중…"
-                    android:textColor="#B3FFFFFF"
+                    android:textColor="#FF8E8E93"
                     android:textSize="10sp" />
 
                 <TextView
                     android:id="@+id/tvTransportStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
                     android:paddingStart="4dp"
                     android:paddingEnd="4dp"
                     android:singleLine="true"
-                    android:ellipsize="end"
                     android:text="모드: Phone Preview (테스트)"
-                    android:textColor="#99FFFFFF"
+                    android:textColor="#FF8E8E93"
                     android:textSize="10sp" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 하단 캡슐형 탭 바 -->
+        <!-- 하단 iOS 탭 바 -->
         <LinearLayout
+            android:id="@+id/bottomNav"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="6dp"
+            android:layout_height="56dp"
+            android:layout_marginTop="8dp"
             android:background="@drawable/bg_glass_card"
-            android:gravity="center"
+            android:gravity="center_vertical"
             android:orientation="horizontal"
             android:padding="4dp">
 
@@ -1464,10 +1459,10 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:background="@android:color/transparent"
+                android:background="@drawable/bg_ios_nav_item"
                 android:text="홈"
                 android:textAllCaps="false"
-                android:textColor="#CCFFFFFF"
+                android:textColor="#FF8E8E93"
                 android:textSize="12sp" />
 
             <Button
@@ -1475,10 +1470,10 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:background="@drawable/bg_glass_capsule_accent"
+                android:background="@drawable/bg_ios_nav_item"
                 android:text="Gemini"
                 android:textAllCaps="false"
-                android:textColor="#FFFFFF"
+                android:textColor="#FF0A84FF"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
@@ -1487,10 +1482,10 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:background="@android:color/transparent"
+                android:background="@drawable/bg_ios_nav_item"
                 android:text="기억"
                 android:textAllCaps="false"
-                android:textColor="#CCFFFFFF"
+                android:textColor="#FF8E8E93"
                 android:textSize="12sp" />
 
             <Button
@@ -1498,10 +1493,10 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:background="@android:color/transparent"
+                android:background="@drawable/bg_ios_nav_item"
                 android:text="BLE"
                 android:textAllCaps="false"
-                android:textColor="#CCFFFFFF"
+                android:textColor="#FF8E8E93"
                 android:textSize="12sp" />
 
             <Button
@@ -1509,11 +1504,11 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:background="@android:color/transparent"
+                android:background="@drawable/bg_ios_nav_item"
                 android:text="루틴"
                 android:textAllCaps="false"
-                android:textColor="#CCFFFFFF"
+                android:textColor="#FF8E8E93"
                 android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
-</FrameLayout>
+</LinearLayout>

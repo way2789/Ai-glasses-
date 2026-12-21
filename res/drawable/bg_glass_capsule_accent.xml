@@ -1,17 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v1.7: accent liquid glass capsule -->
+<!-- v1.8: iOS system blue primary button capsule (#0A84FF) -->
 <ripple xmlns:android="http://schemas.android.com/apk/res/android"
-    android:color="#55FFFFFF">
+    android:color="#40FFFFFF">
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="999dp" />
-            <gradient
-                android:angle="0"
-                android:startColor="#CC38BDF8"
-                android:endColor="#CC818CF8" />
+            <solid android:color="@color/ios_blue" />
             <stroke
                 android:width="1dp"
-                android:color="#99FFFFFF" />
+                android:color="#33FFFFFF" />
         </shape>
     </item>
 </ripple>

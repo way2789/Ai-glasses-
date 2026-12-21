@@ -1,11 +1,29 @@
 # AI Glass Companion (`com.way2789.aiglass`)
 
-중국산 AI 글래스 연동 안드로이드 컴패니언 앱 (`v1.7`, `versionCode 8`).
-M88 AI 스마트 글래스(HeyCyan / Oudmon 플랫폼)의 BLE 프로토콜을 기본 지원하며, v1.7부터 Gemini REST API 직접 연동 모드와 Apple Liquid Glass Z-레이어 UI를 제공합니다.
+중국산 AI 글래스 연동 안드로이드 컴패니언 앱 (`v1.8`, `versionCode 9`).
+M88 AI 스마트 글래스(HeyCyan / Oudmon 플랫폼)의 BLE 프로토콜을 기본 지원하며, v1.7부터 Gemini REST API 직접 연동 모드를, v1.8부터 겹침·반투명 비침이 없는 Apple iOS 다크 모드 3단 불투명 레이아웃을 제공합니다.
 Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리 없이 순수 Android SDK로 동작합니다.
 
 - **APK 다운로드**: [`dist/AIGlassCompanion.apk`](https://github.com/way2789/Ai-glasses-/raw/main/dist/AIGlassCompanion.apk)
 - **버전 정보(앱 내 업데이트 확인용)**: [`dist/version.json`](https://raw.githubusercontent.com/way2789/Ai-glasses-/main/dist/version.json)
+
+## v1.8 변경사항 — 겹침·반투명 비침 완전 제거 · iOS 다크 모드 3단 불투명 레이아웃
+- **겹침 없는 세로 3단 레이아웃 (`res/layout/activity_main.xml`)**:
+  - 루트를 Z-레이어 `FrameLayout`에서 세로 `LinearLayout`(`match_parent` × `match_parent`)으로 전면 개편했습니다. 이제 화면은 **서로 겹치지 않는 3개의 행**으로만 구성됩니다.
+    1. **상단 바 (`topOverlay`, 고정)**: `M88 연결/배터리` 배지 · `[Web | API]` 세그먼트 스위치 · `v1.8 · 업데이트` · `⚙ 설정` + 바로 아래 상태 배지 줄(`로그인 필요 → 바로 로그인`, `API · 모델`, 일시 알림).
+    2. **중앙 본문 (`canvasLayer`, `layout_height="0dp"` · `layout_weight="1"`)**: `WebView` / `API 채팅` / `홈` / `기억` / `루틴` / `BLE` 중 **선택된 탭 1개만 `VISIBLE`, 나머지는 전부 `GONE`**입니다(`switchTab`). 상주 Gemini `WebView`도 `GONE`일 뿐 destroy하지 않아 세션·쿠키·로딩 상태가 그대로 유지되며, 다른 탭 뒤로 비쳐 보이는 레이어가 0%입니다.
+    3. **자막 카드 + 하단 독 + 탭 바 (`bottomShell`, 고정)**: 실시간 번역 자막 카드(표시될 때만 본문과 독 사이 공간을 차지) + 컴팩트/확장 독 + iOS 스타일 탭 바. 독이 펼쳐지면 중앙 본문이 그만큼 줄어들 뿐 절대 겹치지 않습니다.
+  - 이전 레이어 구조에 있던 대형 겹침용 패딩(`apiChatContainer` 상단 104dp·하단 140dp, 오버레이 패널 상단 64dp·하단 136dp 마진)을 모두 제거하고 정상 여백(12dp~16dp)으로 원복했습니다.
+  - 시스템 바/노치/키보드 인셋은 `GlassUiHelper.setupStackedShell(...)`에서 고정된 상단·하단 영역의 패딩으로만 반영합니다(키보드가 올라오면 하단 독이 키보드 위로 올라가고 본문이 줄어듦).
+- **반투명 비침 제거 — 애플 iOS 다크 모드 팔레트 (`res/values/colors.xml`, `res/drawable/*.xml`)**:
+  - 모든 표면을 **완전 불투명(`#FF...`)**으로 교체했습니다: 딥 스페이스 배경 `#0B0D13`/`#11131A`, 카드·바 `#1C1C1E`, 도크 `#24262B → #1C1C1E`, 입력·보조 버튼 `#2C2C2E`, 1dp 헤어라인 `#22FFFFFF`/`#2EFFFFFF`/`#38FFFFFF`, 큰 라운드 18~24dp.
+  - 포인트 컬러는 애플 시스템 블루 `#0A84FF`(주요 버튼·선택된 세그먼트·활성 탭·사용자 말풍선), 그린 `#30D158`(저장된 API 키 상태), 레드 `#FF453A`(API 대화 비우기)를 사용합니다.
+  - `bg_glass_pill`, `bg_glass_dock`, `bg_glass_card`, `bg_glass_panel`, `bg_glass_subtitle`, `bg_glass_chip`, `bg_glass_capsule`, `bg_glass_input`, `bg_glass_sheet`, `bg_chat_gemini`, `bg_chat_user` 등에서 반투명 알파(`#B8`, `#C4`, `#CC`, `#D9`, `#E6`, `#F2` 등)와 상단 하이라이트 겹침 레이어를 전부 제거했습니다. `bg_ios_dark.xml`(루트 배경), `bg_segment_active.xml`(선택된 세그먼트), `bg_ios_nav_item.xml`(탭 바 항목) 추가, `bg_ambient_liquid.xml` 삭제.
+  - `GlassUiHelper.java`: `applyGlassBlur`/`clearGlassBlur`(API 31+ `RenderEffect` 블러·알파 폴백)를 제거하고, 설정 시트는 완전 불투명 다크 카드(`bg_glass_sheet`)로 띄우며 뒤는 다이얼로그 윈도우의 딤(`FLAG_DIM_BEHIND`, 0.6)으로만 어둡게 처리합니다.
+  - `[Web | API]` 세그먼트는 iOS 세그먼트 컨트롤처럼 트랙 `#2C2C2E` 위에 선택 항목만 블루 캡슐로 표시하고, 하단 탭 바는 활성 항목 블루 `#0A84FF` + 굵게 / 나머지 그레이 `#8E8E93`으로 마감했습니다.
+- **기능 유지**: v1.7의 모든 기능(WebView `; wv` 제거 · 로그인 직행 · 데스크톱 UA, Gemini API 모드, M88 HeyCyan BLE, 루틴, 기억 검색/내보내기, 빠른 질문 칩, 실시간 번역, 음성 대기, 사진 자동 전송, 앱 내 업데이트)을 그대로 유지합니다.
+- **테스트**: `bash test/run_tests.sh` 전체 통과.
+- **버전**: `versionCode 9`, `versionName 1.8`.
 
 ## v1.7 변경사항 — API 모드 · WebView 랜딩 문제 수정 · Apple Liquid Glass Z-레이어 리뉴얼
 > Gemini 3.1 Pro와의 아키텍처 의논 기록: [`gemini_discussions/2026-12-21-v1.7-architecture.md`](gemini_discussions/2026-12-21-v1.7-architecture.md)
@@ -110,17 +128,17 @@ Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리 
 - **앱 내 업데이트**: 헤더의 `v1.2 · 업데이트` 버튼(앱 시작 시 1회 자동 확인)으로 `dist/version.json`을 확인하고, 새 버전이 있으면 APK를 내려받아 `ApkFileProvider`(순수 SDK `ContentProvider`)를 통해 시스템 설치 화면을 엽니다. Android 8.0+에서는 `알 수 없는 앱 설치` 권한을 먼저 안내합니다.
 
 ## 주요 기능
-1. **Apple 스타일 Liquid Glass UI**
+1. **Apple iOS 다크 모드 3단 불투명 UI (v1.8)**
    - **Gemini(상주 기본 화면)**: 앱 내 `WebView` (`https://gemini.google.com/app`, 구글 계정 로그인 유지, `onShowFileChooser` 사진 첨부, 외부 앱 스킴 차단, 응답 자동 TTS)
-   - **홈(오버레이)**: 캡처 미리보기, 사진 촬영·동영상 녹화·음성 녹음(AAC `.m4a`), 핸즈프리 음성 명령(`SpeechRecognizer` + `TTS`), 인앱 Gemini 즉시 분석 버튼
-   - **기억(오버레이)**: 온디바이스 `MemoryStore` (`memories.json`) — 메모/음성 기억 저장, 내용·날짜·시각 실시간 검색(`core/MemoryLogic`), 탭 시 TTS 읽어주기, 길게 눌러 삭제, 마크다운 내보내기(공유·복사·파일 저장)
-   - **BLE(오버레이, v1.6)**: `BleGlassesTransport` + `core/HeyCyanProtocol` — M88(HeyCyan) 0xBC/CRC16 프로토콜 채널(de5bf728 우선, 6e40fff0/7905fff0 폴백) 자동 선택, SYNC_TIME/BATTERY/DEVICE_INFO/MEDIA_COUNT 핸드셰이크 + 15초 HEARTBEAT, AI 사진(0xFD 썸네일 → 자동 Gemini 분석) · 일반 사진 · 녹화 · 녹음 · 기기 찾기 · 배터리 새로고침, 배터리 잔량 배지, GATT UUID 전체 덤프 및 복사, CCCD `0x2902` Notify/Indicate 구독, `writeCommand` 패킷 전송, 기존 AGPH 이미지 패킷 수신 훅(`onPhotoReceived`), `BluetoothAudioRouter` HFP/BLE 통화 오디오 라우팅
-   - **루틴(오버레이, v1.4)**: `RoutineStore` + `core/RoutineLogic` — 매일 지정 시각 · 글래스 연결 시 · 앱 시작 시 · 수동 실행 트리거와 Gemini 질문 / 기억 요약 / 모드 프리셋 / TTS 안내 동작을 조합한 루틴 등록·목록·즉시 실행·켜기/끄기·삭제, `AlarmManager` + 포그라운드 1분 체크 + 알림 폴백
-   - **상주 독(v1.5 → v1.7)**: Z1 상단 플로팅 상태 캡슐(`M88 배지` · `[Web | API]` 세그먼트 · `v1.7 · 업데이트` · `⚙ 설정`) + Z1-b 상태 배지 + Z2 자막 카드 + Z3 컴팩트 독(📷 사진 · 질문 입력 · ➤ · 🎤 · ▼/▲ 펼치기) + 펼침 영역(전체 퀵 독 · `음성 대기` / `사진 자동` / `응답 읽기` / `실시간 번역` 토글 · 목표 언어 · 빠른 질문 칩 · 최근 사진 재전송) + 하단 탭 바
+   - **홈**: 캡처 미리보기, 사진 촬영·동영상 녹화·음성 녹음(AAC `.m4a`), 핸즈프리 음성 명령(`SpeechRecognizer` + `TTS`), 인앱 Gemini 즉시 분석 버튼
+   - **기억**: 온디바이스 `MemoryStore` (`memories.json`) — 메모/음성 기억 저장, 내용·날짜·시각 실시간 검색(`core/MemoryLogic`), 탭 시 TTS 읽어주기, 길게 눌러 삭제, 마크다운 내보내기(공유·복사·파일 저장)
+   - **BLE(v1.6)**: `BleGlassesTransport` + `core/HeyCyanProtocol` — M88(HeyCyan) 0xBC/CRC16 프로토콜 채널(de5bf728 우선, 6e40fff0/7905fff0 폴백) 자동 선택, SYNC_TIME/BATTERY/DEVICE_INFO/MEDIA_COUNT 핸드셰이크 + 15초 HEARTBEAT, AI 사진(0xFD 썸네일 → 자동 Gemini 분석) · 일반 사진 · 녹화 · 녹음 · 기기 찾기 · 배터리 새로고침, 배터리 잔량 배지, GATT UUID 전체 덤프 및 복사, CCCD `0x2902` Notify/Indicate 구독, `writeCommand` 패킷 전송, 기존 AGPH 이미지 패킷 수신 훅(`onPhotoReceived`), `BluetoothAudioRouter` HFP/BLE 통화 오디오 라우팅
+   - **루틴(v1.4)**: `RoutineStore` + `core/RoutineLogic` — 매일 지정 시각 · 글래스 연결 시 · 앱 시작 시 · 수동 실행 트리거와 Gemini 질문 / 기억 요약 / 모드 프리셋 / TTS 안내 동작을 조합한 루틴 등록·목록·즉시 실행·켜기/끄기·삭제, `AlarmManager` + 포그라운드 1분 체크 + 알림 폴백
+   - **3단 불투명 셸(v1.5 → v1.8)**: ① 상단 바(`M88 배지` · `[Web | API]` 세그먼트 · `v1.8 · 업데이트` · `⚙ 설정` + 상태 배지) ② 중앙 본문(선택된 탭 1개만 표시) ③ 자막 카드 + 컴팩트/확장 독(📷 사진 · 질문 입력 · ➤ · 🎤 · ▼/▲ 펼치기 + 펼침 영역: 전체 퀵 독 · `음성 대기` / `사진 자동` / `응답 읽기` / `실시간 번역` 토글 · 목표 언어 · 빠른 질문 칩 · 최근 사진 재전송) + 하단 탭 바
 2. **Gemini 연동 — WebView 모드 · REST API 모드 (v1.7)**
    - **WebView 모드**: 상주 Gemini WebView에 프롬프트 자동 입력 + 사진 자동 첨부 + 전송 (외부 Gemini 앱/브라우저로 나가지 않음). UA 정리·쿠키 유지·`로그인 필요 → 바로 로그인` 배지·데스크톱 UA 모드로 랜딩 페이지 문제 해결
    - **API 모드**: ⚙ 설정에서 API 키(AndroidKeyStore 암호화)·모델·시스템 프롬프트를 저장하면 `generativelanguage.googleapis.com` REST API로 텍스트/사진(리사이즈 JPEG Base64)을 초고속 처리. 응답 시간 배지 · 채팅 버블 · 자막 카드 · TTS 연동. 프롬프트는 WebView 모드에서 클립보드에도 복사
-   - `[Web | API]` 세그먼트로 언제든 전환(WebView는 destroy 없이 세션 유지)
+   - `[Web | API]` 세그먼트로 언제든 전환(WebView는 `GONE`으로만 숨기고 destroy하지 않아 세션 유지)
 3. **BLE 글래스 사진 패킷 프레이밍(v1.3 예약)**
    - `AGPH` + `0x01`(START, 4바이트 big-endian 전체 크기) / `0x02`(DATA 청크) / `0x03`(END), 또는 JPEG SOI(`FF D8 FF`) 단일 패킷
    - 조립된 사진은 `cacheDir/glass_photos/glass_<ts>.jpg`로 저장 후 `content://com.way2789.aiglass.apkprovider/glass_photo/<name>` URI로 `onPhotoReceived(Uri)`에 전달

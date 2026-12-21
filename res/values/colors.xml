@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.8 Apple iOS dark palette (deep space dark · opaque surfaces · hairline · system accents) -->
+<resources>
+    <!-- Backgrounds (always fully opaque: #FF) -->
+    <color name="ios_bg">#FF0B0D13</color>
+    <color name="ios_bg_elevated">#FF11131A</color>
+    <color name="ios_surface">#FF1C1C1E</color>
+    <color name="ios_surface_2">#FF24262B</color>
+    <color name="ios_fill">#FF2C2C2E</color>
+
+    <!-- Hairline borders -->
+    <color name="ios_hairline">#22FFFFFF</color>
+    <color name="ios_hairline_2">#2EFFFFFF</color>
+    <color name="ios_hairline_3">#38FFFFFF</color>
+
+    <!-- iOS system accents -->
+    <color name="ios_blue">#FF0A84FF</color>
+    <color name="ios_green">#FF30D158</color>
+    <color name="ios_orange">#FFFF9F0A</color>
+    <color name="ios_red">#FFFF453A</color>
+    <color name="ios_blue_hairline">#4D0A84FF</color>
+
+    <!-- Labels -->
+    <color name="ios_label">#FFFFFFFF</color>
+    <color name="ios_label_secondary">#FFA1A1A6</color>
+    <color name="ios_label_tertiary">#FF8E8E93</color>
+</resources>

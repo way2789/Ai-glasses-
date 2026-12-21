@@ -1,30 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v1.7 Z3: compact floating liquid glass dock -->
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item>
-        <shape android:shape="rectangle">
-            <corners android:radius="30dp" />
-            <gradient
-                android:angle="270"
-                android:startColor="#E61A2540"
-                android:centerColor="#D9101A2E"
-                android:endColor="#CC080E1A" />
-            <stroke
-                android:width="1dp"
-                android:color="#73FFFFFF" />
-        </shape>
-    </item>
-    <item
-        android:height="16dp"
-        android:left="14dp"
-        android:right="14dp"
-        android:top="1dp">
-        <shape android:shape="rectangle">
-            <corners android:radius="24dp" />
-            <gradient
-                android:angle="270"
-                android:startColor="#38FFFFFF"
-                android:endColor="#00FFFFFF" />
-        </shape>
-    </item>
-</layer-list>
+<!-- v1.8: opaque iOS dark dock (#24262B -> #1C1C1E, 24dp radius, hairline). Never translucent. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="24dp" />
+    <gradient
+        android:angle="270"
+        android:startColor="@color/ios_surface_2"
+        android:endColor="@color/ios_surface" />
+    <stroke
+        android:width="1dp"
+        android:color="@color/ios_hairline_2" />
+</shape>

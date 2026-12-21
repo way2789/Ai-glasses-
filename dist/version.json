@@ -1,6 +1,6 @@
 {
-  "versionCode": 8,
-  "versionName": "1.7",
+  "versionCode": 9,
+  "versionName": "1.8",
   "apkUrl": "https://github.com/way2789/Ai-glasses-/raw/main/dist/AIGlassCompanion.apk",
-  "notes": "v1.7: Gemini REST API 직접 연동 모드(⚙ 설정에서 API 키 암호화 저장·모델 선택·시스템 프롬프트, 사진 멀티모달 Base64, 응답 시간 배지, [Web|API] 세그먼트 전환) · WebView 랜딩 페이지 문제 수정(UA 정리, 쿠키 유지, '로그인 필요 → 바로 로그인' 배지, 데스크톱 UA 모드) · Apple Liquid Glass Z-레이어 UI 리뉴얼(상단 플로팅 상태바, 컴팩트 독+질문 입력줄, 설정 시트)"
+  "notes": "v1.8: 겹침·반투명 비침 완전 제거 — 세로 3단 불투명 레이아웃(상단 바 / 중앙 본문 1개 뷰만 표시 / 자막+하단 독+탭 바) · 모든 표면을 애플 iOS 다크 모드 불투명 톤(#0B0D13 · #1C1C1E · #24262B · #2C2C2E + 1dp 헤어라인, 시스템 블루 #0A84FF)으로 통일 · 설정 시트 불투명 다크 카드 · 배경 블러 제거"
 }

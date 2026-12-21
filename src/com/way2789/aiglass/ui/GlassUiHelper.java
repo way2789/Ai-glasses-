@@ -7,28 +7,25 @@ import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.animation.DecelerateInterpolator;
 
 /**
- * v1.7: Apple Liquid Glass Z-layer shell helpers.
+ * v1.8: iOS dark 3-tier stacked shell helpers.
  *
- *  - setupEdgeToEdge(): full-screen canvas with transparent system bars, floating top capsule and
- *    floating bottom shell (WindowInsets for status bar / notch / navigation bar / IME keyboard);
- *  - applyPillOutline(): rounded outline clipping for glass surfaces;
- *  - applyGlassBlur() / clearGlassBlur(): API 31+ RenderEffect backdrop blur for modal sheets with a
- *    dim fallback on API 28~30;
- *  - attachGlassTap(): squishy touch feedback (scale down on press, spring back on release) that
- *    keeps the normal ripple / performClick behaviour.
+ * The screen is a plain vertical LinearLayout with three opaque tiers — fixed top bar, weighted
+ * middle content host, fixed bottom dock — so nothing ever draws over or shows through another
+ * tier. No backdrop blur and no translucent alpha layers are used anywhere.
+ *
+ *  - setupStackedShell(): full-screen deep space background with transparent system bars; system
+ *    bar / cutout / IME insets become padding on the fixed top and bottom tiers (and side insets on
+ *    the root), so the three tiers never overlap and the bottom dock rises above the keyboard;
+ *  - applyPillOutline(): rounded outline clipping for cards;
+ *  - attachGlassTap(): squishy iOS-like touch feedback (scale down on press, spring back).
  */
 public final class GlassUiHelper {
-
-    private static final int TOP_GAP_DP = 8;
-    private static final int BOTTOM_GAP_DP = 8;
-    private static final int SIDE_GAP_DP = 8;
 
     private GlassUiHelper() {
     }
@@ -38,23 +35,19 @@ public final class GlassUiHelper {
         return Math.round(view.getResources().getDisplayMetrics().density * value);
     }
 
-    public static void setupEdgeToEdge(Activity activity, View root, View topOverlay, View bottomShell) {
-        setupEdgeToEdge(activity, root, topOverlay, bottomShell, null, new View[0]);
-    }
-
     /**
-     * Full Z-layer layout pass: floating top capsule and bottom shell follow system bar insets, the
-     * API chat canvas gets top/bottom padding for the floating bars, and overlay sheets get margins
-     * between the top bar and the dock. The bottom shell rises above the IME keyboard.
+     * Edge-to-edge opaque shell: transparent system bars over the deep space dark root, with the
+     * status bar / cutout inset added on top of the fixed top tier and the navigation bar / IME
+     * inset added below the fixed bottom tier. The weighted middle tier shrinks to fit, so the
+     * top bar, content and bottom dock stay in separate rows and never overlap.
      */
-    public static void setupEdgeToEdge(Activity activity, View root, View topOverlay, View bottomShell,
-                                       View apiContainer, View... overlays) {
+    public static void setupStackedShell(Activity activity, View root, View topZone, View bottomZone) {
         if (activity == null || root == null) return;
         Window window = activity.getWindow();
         try {
             window.setStatusBarColor(Color.TRANSPARENT);
             window.setNavigationBarColor(Color.TRANSPARENT);
-            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setBackgroundDrawable(new ColorDrawable(0xFF0B0D13));
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 window.setDecorFitsSystemWindows(false);
                 window.setNavigationBarContrastEnforced(false);
@@ -70,6 +63,16 @@ public final class GlassUiHelper {
         } catch (Exception ignored) {
         }
 
+        // Keep the XML base paddings of the two fixed tiers and add the system insets on top of them.
+        final int topBaseL = topZone != null ? topZone.getPaddingLeft() : 0;
+        final int topBaseT = topZone != null ? topZone.getPaddingTop() : 0;
+        final int topBaseR = topZone != null ? topZone.getPaddingRight() : 0;
+        final int topBaseB = topZone != null ? topZone.getPaddingBottom() : 0;
+        final int botBaseL = bottomZone != null ? bottomZone.getPaddingLeft() : 0;
+        final int botBaseT = bottomZone != null ? bottomZone.getPaddingTop() : 0;
+        final int botBaseR = bottomZone != null ? bottomZone.getPaddingRight() : 0;
+        final int botBaseB = bottomZone != null ? bottomZone.getPaddingBottom() : 0;
+
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             int top = 0;
             int bottom = 0;
@@ -81,7 +84,7 @@ public final class GlassUiHelper {
                 android.graphics.Insets cutout = insets.getInsets(WindowInsets.Type.displayCutout());
                 android.graphics.Insets keyboard = insets.getInsets(WindowInsets.Type.ime());
                 top = Math.max(bars.top, cutout.top);
-                bottom = Math.max(bars.bottom, Math.max(cutout.bottom, 0));
+                bottom = Math.max(bars.bottom, cutout.bottom);
                 ime = keyboard.bottom;
                 left = Math.max(bars.left, cutout.left);
                 right = Math.max(bars.right, cutout.right);
@@ -91,60 +94,21 @@ public final class GlassUiHelper {
                 left = insets.getSystemWindowInsetLeft();
                 right = insets.getSystemWindowInsetRight();
             }
-            if (topOverlay != null) {
-                applyMargins(topOverlay, left + dp(root, SIDE_GAP_DP), top + dp(root, TOP_GAP_DP),
-                        right + dp(root, SIDE_GAP_DP), -1);
+            // Landscape cutout / side insets go on the root so each tier keeps its own padding.
+            v.setPadding(left, 0, right, 0);
+            if (topZone != null) {
+                topZone.setPadding(topBaseL, top + topBaseT, topBaseR, topBaseB);
             }
-            int bottomInset = Math.max(bottom, ime);
-            if (bottomShell != null) {
-                int bottomMargin = bottomInset + dp(root, BOTTOM_GAP_DP);
-                applyMargins(bottomShell, left + dp(root, SIDE_GAP_DP), -1,
-                        right + dp(root, SIDE_GAP_DP), bottomMargin);
-            }
-            if (apiContainer != null) {
-                apiContainer.setPadding(left + dp(root, SIDE_GAP_DP),
-                        top + dp(root, 104),
-                        right + dp(root, SIDE_GAP_DP),
-                        bottomInset + dp(root, 140));
-            }
-            if (overlays != null) {
-                for (View overlay : overlays) {
-                    if (overlay == null) continue;
-                    applyMargins(overlay, left + dp(root, 10), top + dp(root, 64),
-                            right + dp(root, 10), bottomInset + dp(root, 136));
-                }
+            if (bottomZone != null) {
+                int bottomInset = Math.max(bottom, ime);
+                bottomZone.setPadding(botBaseL, botBaseT, botBaseR, bottomInset + botBaseB);
             }
             return insets;
         });
         root.requestApplyInsets();
     }
 
-    private static void applyMargins(View view, int left, int top, int right, int bottom) {
-        if (view == null) return;
-        ViewGroup.LayoutParams raw = view.getLayoutParams();
-        if (!(raw instanceof ViewGroup.MarginLayoutParams)) return;
-        ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) raw;
-        boolean changed = false;
-        if (left >= 0 && lp.leftMargin != left) {
-            lp.leftMargin = left;
-            changed = true;
-        }
-        if (top >= 0 && lp.topMargin != top) {
-            lp.topMargin = top;
-            changed = true;
-        }
-        if (right >= 0 && lp.rightMargin != right) {
-            lp.rightMargin = right;
-            changed = true;
-        }
-        if (bottom >= 0 && lp.bottomMargin != bottom) {
-            lp.bottomMargin = bottom;
-            changed = true;
-        }
-        if (changed) view.setLayoutParams(lp);
-    }
-
-    /** Rounded clip outline for glass surfaces (pills, sheets, thumbnails). */
+    /** Rounded clip outline for opaque cards (bars, docks, sheets, thumbnails). */
     public static void applyPillOutline(View view, float radiusDp) {
         if (view == null) return;
         final float radiusPx = radiusDp * view.getResources().getDisplayMetrics().density;
@@ -158,35 +122,8 @@ public final class GlassUiHelper {
         view.invalidateOutline();
     }
 
-    /** API 31+ backdrop blur via RenderEffect; API 28~30 dims the layer as a fallback. */
-    public static void applyGlassBlur(View target, float radiusDp) {
-        if (target == null) return;
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                float radiusPx = radiusDp * target.getResources().getDisplayMetrics().density;
-                target.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
-                        radiusPx, radiusPx, android.graphics.Shader.TileMode.CLAMP));
-            } else {
-                target.setAlpha(0.82f);
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    public static void clearGlassBlur(View target) {
-        if (target == null) return;
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                target.setRenderEffect(null);
-            } else {
-                target.setAlpha(1f);
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
     /**
-     * Squishy liquid-glass touch feedback: scales the view down while pressed and springs back on
+     * Squishy iOS-style touch feedback: scales the view down while pressed and springs back on
      * release. Returning false keeps the view's own ripple and click handling intact.
      */
     public static void attachGlassTap(final View view) {

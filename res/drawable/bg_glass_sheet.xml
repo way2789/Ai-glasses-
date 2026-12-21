@@ -1,32 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v1.7 Z4: bottom modal sheet glass with rounded top corners and specular top edge -->
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item>
-        <shape android:shape="rectangle">
-            <corners
-                android:topLeftRadius="28dp"
-                android:topRightRadius="28dp" />
-            <gradient
-                android:angle="270"
-                android:startColor="#F51C2842"
-                android:centerColor="#F2142038"
-                android:endColor="#F20A1020" />
-            <stroke
-                android:width="1dp"
-                android:color="#80FFFFFF" />
-        </shape>
-    </item>
-    <item
-        android:height="16dp"
-        android:left="20dp"
-        android:right="20dp"
-        android:top="1dp">
-        <shape android:shape="rectangle">
-            <corners android:radius="20dp" />
-            <gradient
-                android:angle="270"
-                android:startColor="#4DFFFFFF"
-                android:endColor="#00FFFFFF" />
-        </shape>
-    </item>
-</layer-list>
+<!-- v1.8: opaque iOS dark modal sheet (#24262B -> #1C1C1E, rounded top corners, hairline) -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners
+        android:topLeftRadius="28dp"
+        android:topRightRadius="28dp" />
+    <gradient
+        android:angle="270"
+        android:startColor="@color/ios_surface_2"
+        android:endColor="@color/ios_surface" />
+    <stroke
+        android:width="1dp"
+        android:color="@color/ios_hairline_3" />
+</shape>

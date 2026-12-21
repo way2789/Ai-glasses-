@@ -141,7 +141,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     private WebView webGemini;
 
-    // v1.7: API mode + Liquid Glass Z-layer shell + chat list
+    // v1.7 API mode + chat list · v1.8 iOS dark 3-tier stacked shell (top bar / content host / bottom dock)
     private ApiConfigStore apiConfig;
     private ApiConfigStore.AiMode currentMode = ApiConfigStore.AiMode.WEBVIEW;
     private View apiChatContainer;
@@ -152,7 +152,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private final List<GeminiApiJson.Turn> apiHistory = new ArrayList<>();
     private ChatMessage pendingApiMessage;
     private View canvasLayer;
-    private View modalScrim;
     private View topOverlay, bottomShell;
     private Button btnModeWeb, btnModeApi, btnSettings, btnLoginBadge, btnDockSend;
     private TextView tvApiBadge, tvNoticeBadge, tvResidentBadge;
@@ -323,12 +322,11 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         tvGattUuids = findViewById(R.id.tvGattUuids);
         btnCheckUpdate = findViewById(R.id.btnCheckUpdate);
 
-        // v1.7: Z-layer shell + API chat + badges
+        // v1.8: 3-tier shell + API chat + badges
         apiChatContainer = findViewById(R.id.apiChatContainer);
         lvApiChat = findViewById(R.id.lvApiChat);
         tvApiEmpty = findViewById(R.id.tvApiEmpty);
         canvasLayer = findViewById(R.id.canvasLayer);
-        modalScrim = findViewById(R.id.modalScrim);
         topOverlay = findViewById(R.id.topOverlay);
         bottomShell = findViewById(R.id.bottomShell);
         btnModeWeb = findViewById(R.id.btnModeWeb);
@@ -357,21 +355,24 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     }
 
     /**
-     * v1.3: tabGeminiWeb(상주 Gemini WebView)는 어떤 탭에서도 GONE으로 만들지 않는다.
-     * 홈/기억/BLE/루틴은 WebView 위에 덮이는 오버레이일 뿐이라 WebView는 계속 살아서 로딩·응답한다.
+     * v1.8 3단 레이아웃: 중앙 본문(canvasLayer) 안의 6개 뷰(WebView / API 채팅 / 홈 / 기억 / 루틴 / BLE) 중
+     * 선택된 탭 1개만 VISIBLE, 나머지는 전부 GONE으로 전환한다. 상주 WebView(tabGeminiWeb)도 GONE일 뿐
+     * 파괴하지 않으므로 세션·쿠키·로딩 상태가 그대로 유지되고, 다른 탭 뒤로 비쳐 보이는 레이어가 없다.
      */
     private void switchTab(int index) {
-        tabGeminiWeb.setVisibility(View.VISIBLE);
+        tabGeminiWeb.setVisibility(index == TAB_GEMINI ? View.VISIBLE : View.GONE);
         tabHome.setVisibility(index == TAB_HOME ? View.VISIBLE : View.GONE);
         tabMemory.setVisibility(index == TAB_MEMORY ? View.VISIBLE : View.GONE);
         tabBle.setVisibility(index == TAB_BLE ? View.VISIBLE : View.GONE);
         tabRoutine.setVisibility(index == TAB_ROUTINE ? View.VISIBLE : View.GONE);
 
+        // iOS tab bar style: selected item is system blue + bold, the rest are gray (no filled pill).
         Button[] buttons = {navHome, navWeb, navMemory, navBle, navRoutine};
         for (int i = 0; i < buttons.length; i++) {
-            buttons[i].setBackgroundResource(i == index
-                    ? R.drawable.bg_glass_capsule_accent : android.R.color.transparent);
-            buttons[i].setTextColor(i == index ? 0xFFFFFFFF : 0xCCFFFFFF);
+            buttons[i].setBackgroundResource(R.drawable.bg_ios_nav_item);
+            boolean active = i == index;
+            buttons[i].setTextColor(active ? 0xFF0A84FF : 0xFF8E8E93);
+            buttons[i].setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
         }
     }
 
@@ -540,13 +541,13 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     // ------------------------------------------------------------------ v1.7 Liquid Glass shell · 모드 · API 채팅
 
     private void setupGlassShell() {
-        GlassUiHelper.setupEdgeToEdge(this, findViewById(R.id.rootContainer), topOverlay, bottomShell,
-                apiChatContainer,
-                findViewById(R.id.tabHome), findViewById(R.id.tabMemory),
-                findViewById(R.id.tabRoutine), findViewById(R.id.tabBle));
-        GlassUiHelper.applyPillOutline(findViewById(R.id.topStatusBar), 24f);
-        GlassUiHelper.applyPillOutline(findViewById(R.id.dockContainer), 30f);
+        // v1.8: 세로 3단(상단 바 / 중앙 본문 / 하단 독) — 시스템 인셋은 고정 영역 패딩으로만 반영되고
+        // 본문과 겹치지 않는다. 배경 블러·반투명 레이어 없음.
+        GlassUiHelper.setupStackedShell(this, findViewById(R.id.rootContainer), topOverlay, bottomShell);
+        GlassUiHelper.applyPillOutline(findViewById(R.id.topStatusBar), 26f);
+        GlassUiHelper.applyPillOutline(findViewById(R.id.dockContainer), 24f);
         GlassUiHelper.applyPillOutline(findViewById(R.id.llModeSegment), 17f);
+        GlassUiHelper.applyPillOutline(findViewById(R.id.bottomNav), 20f);
         GlassUiHelper.applyPillOutline(ivDockThumb, 10f);
         GlassUiHelper.applyPillOutline(ivDockThumbLarge, 12f);
 
@@ -634,8 +635,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private void styleSegmentButton(Button button, boolean active) {
         if (button == null) return;
         button.setBackgroundResource(active
-                ? R.drawable.bg_glass_capsule_accent : android.R.color.transparent);
-        button.setTextColor(active ? 0xFFFFFFFF : 0xCCFFFFFF);
+                ? R.drawable.bg_segment_active : android.R.color.transparent);
+        button.setTextColor(active ? 0xFFFFFFFF : 0xFFA1A1A6);
         button.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
     }
 
@@ -828,6 +829,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         tvKeyState.setText(hasKey
                 ? "● API 키 저장됨 (AndroidKeyStore AES-GCM 암호화 · 변경하려면 새 키를 입력)"
                 : "○ API 키 미설정 · Gemini API 키(AIza…)를 입력하세요");
+        tvKeyState.setTextColor(hasKey ? 0xFF30D158 : 0xFF8E8E93);
         etModel.setText(apiConfig.getModelId());
         etSystemPrompt.setText(apiConfig.getSystemPrompt());
         cbDesktopUa.setChecked(apiConfig.isDesktopUaEnabled());
@@ -881,13 +883,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         });
 
         dialog.setOnShowListener(d -> {
-            // API 31+ backdrop blur on the canvas layer; API 28~30 dim fallback
-            GlassUiHelper.applyGlassBlur(canvasLayer, 16f);
-            if (modalScrim != null) {
-                modalScrim.setVisibility(View.VISIBLE);
-                modalScrim.setAlpha(android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
-                        ? 0.25f : 0.55f);
-            }
+            // v1.8: 불투명 iOS 다크 시트 — 배경 블러/비침 없음. 어두운 딤은 다이얼로그 윈도우 자체가 담당한다.
             GlassUiHelper.attachGlassTap(dialog.findViewById(R.id.btnSettingsSave));
             GlassUiHelper.attachGlassTap(dialog.findViewById(R.id.btnSettingsClearChat));
             GlassUiHelper.attachGlassTap(dialog.findViewById(R.id.btnSettingsClose));
@@ -896,11 +892,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             GlassUiHelper.attachGlassTap(dialog.findViewById(R.id.btnPreset20));
             applySheetBottomInset(dialog);
         });
-        dialog.setOnDismissListener(d -> {
-            GlassUiHelper.clearGlassBlur(canvasLayer);
-            if (modalScrim != null) modalScrim.setVisibility(View.GONE);
-            settingsDialog = null;
-        });
+        dialog.setOnDismissListener(d -> settingsDialog = null);
 
         dialog.show();
         Window window = dialog.getWindow();
@@ -908,7 +900,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             window.setGravity(Gravity.BOTTOM);
-            window.setDimAmount(0f);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(0.6f);
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
     }
@@ -1604,8 +1597,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         boolean connected = bleConnected && bleTransport != null && bleTransport.isConnected();
         if (!connected) {
             tvGlassBadge.setText("○ 글래스 미연결");
-            tvGlassBadge.setBackgroundResource(R.drawable.bg_glass_pill);
-            tvGlassBadge.setTextColor(0xCCFFFFFF);
+            tvGlassBadge.setBackgroundResource(R.drawable.bg_glass_chip);
+            tvGlassBadge.setTextColor(0xFFA1A1A6);
             return;
         }
         boolean m88 = bleTransport.isM88Device();
