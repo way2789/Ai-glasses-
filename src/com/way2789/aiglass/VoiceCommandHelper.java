@@ -34,12 +34,17 @@ public class VoiceCommandHelper {
         void onListeningState(boolean listening, String message);
         void onCommandParsed(CommandType type, String rawText, String payload);
         void onError(String errorMessage);
+        /** v1.5 실시간 연속 번역: 최종 인식 문장 */
+        void onLiveTranslateHeard(String text);
+        /** v1.5 실시간 연속 번역: 아직 말하는 중인 부분 인식 텍스트 */
+        void onPartialHeard(String partialText);
     }
 
     private final Context context;
     private final VoiceListener listener;
     private SpeechRecognizer recognizer;
     private boolean isListening = false;
+    private boolean liveTranslateMode = false;
 
     public VoiceCommandHelper(Context context, VoiceListener listener) {
         this.context = context.getApplicationContext();
@@ -85,6 +90,15 @@ public class VoiceCommandHelper {
         return isListening;
     }
 
+    /** v1.5: 켜져 있으면 인식된 모든 발화를 명령 라우팅 없이 실시간 번역으로 보낸다. */
+    public void setLiveTranslateMode(boolean enabled) {
+        this.liveTranslateMode = enabled;
+    }
+
+    public boolean isLiveTranslateMode() {
+        return liveTranslateMode;
+    }
+
     public void startListening() {
         if (isListening) return;
         if (!isAvailable()) {
@@ -101,15 +115,16 @@ public class VoiceCommandHelper {
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.KOREAN.toLanguageTag());
-        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
+        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, liveTranslateMode);
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
 
         try {
             isListening = true;
             recognizer.startListening(intent);
             if (listener != null) {
-                listener.onListeningState(true,
-                        "듣고 있어요... (예: '이 앞에 뭐 있어', '번역해 줘', '기억해 ...', '루틴 아침 브리핑 실행', 또는 자유롭게 질문)");
+                listener.onListeningState(true, liveTranslateMode
+                        ? "실시간 번역 듣는 중... 말하면 바로 번역합니다"
+                        : "듣고 있어요... (예: '이 앞에 뭐 있어', '번역해 줘', '기억해 ...', '루틴 아침 브리핑 실행', 또는 자유롭게 질문)");
             }
         } catch (Exception e) {
             isListening = false;
@@ -182,6 +197,10 @@ public class VoiceCommandHelper {
                 return;
             }
             String text = matches.get(0).trim();
+            if (liveTranslateMode) {
+                if (listener != null) listener.onLiveTranslateHeard(text);
+                return;
+            }
             CommandType type = classify(text);
             String payload = payloadFor(type, text);
             if (listener != null) {
@@ -189,7 +208,16 @@ public class VoiceCommandHelper {
             }
         }
 
-        @Override public void onPartialResults(Bundle partialResults) {}
+        @Override
+        public void onPartialResults(Bundle partialResults) {
+            if (!liveTranslateMode || listener == null) return;
+            ArrayList<String> partial = partialResults != null
+                    ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    : null;
+            if (partial == null || partial.isEmpty()) return;
+            String text = partial.get(0) == null ? "" : partial.get(0).trim();
+            if (!text.isEmpty()) listener.onPartialHeard(text);
+        }
         @Override public void onEvent(int eventType, Bundle params) {}
     };
 

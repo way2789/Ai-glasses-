@@ -96,16 +96,24 @@ public final class GeminiBridge {
      * Never leaves the app: no external Gemini app, no external browser.
      */
     public static void sendToInAppGemini(Activity activity, WebView webView, Uri imageUri, String prompt) {
+        sendToInAppGemini(activity, webView, imageUri, prompt, true);
+    }
+
+    /**
+     * v1.5: announce=false is the quiet path for real-time continuous translation — no toast and
+     * no clipboard overwrite per sentence while still typing/sending the prompt in the WebView.
+     */
+    public static void sendToInAppGemini(Activity activity, WebView webView, Uri imageUri, String prompt, boolean announce) {
         String safePrompt = prompt == null ? "" : prompt;
         if (activity != null) {
             hostActivity = activity;
-            copyPromptToClipboard(activity, safePrompt);
+            if (announce) copyPromptToClipboard(activity, safePrompt);
         }
         pendingInAppPrompt = safePrompt;
         pendingInAppImageUri = imageUri;
         pendingAutoAttachUri = imageUri; // consumed once by the next onShowFileChooser
 
-        if (activity != null) {
+        if (activity != null && announce) {
             Toast.makeText(activity, "인앱 Gemini로 전달 중… (프롬프트 클립보드 복사됨)", Toast.LENGTH_SHORT).show();
         }
         if (webView == null) return;

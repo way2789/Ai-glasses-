@@ -2,6 +2,8 @@ package com.way2789.aiglass;
 
 import android.content.Context;
 
+import com.way2789.aiglass.core.MemoryLogic;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -82,18 +84,32 @@ public class MemoryStore {
     }
 
     public synchronized List<MemoryItem> search(String query) {
+        return filter(query);
+    }
+
+    /**
+     * v1.5: real-time filter over content + date + time (multi-token AND, case-insensitive).
+     * The matching rules live in the pure-Java {@link MemoryLogic}.
+     */
+    public synchronized List<MemoryItem> filter(String query) {
         List<MemoryItem> all = loadAll();
-        if (query == null || query.trim().isEmpty()) {
-            return all;
-        }
-        String q = query.trim().toLowerCase(Locale.getDefault());
         List<MemoryItem> result = new ArrayList<>();
         for (MemoryItem item : all) {
-            if (item.text.toLowerCase(Locale.getDefault()).contains(q)) {
+            if (MemoryLogic.matches(item.text, item.createdAt, query)) {
                 result.add(item);
             }
         }
         return result;
+    }
+
+    /** v1.5: convert the current list into pure-Java export entries (order preserved). */
+    public static List<MemoryLogic.Entry> toEntries(List<MemoryItem> items) {
+        List<MemoryLogic.Entry> entries = new ArrayList<>();
+        if (items == null) return entries;
+        for (MemoryItem item : items) {
+            if (item != null) entries.add(new MemoryLogic.Entry(item.text, item.imagePath, item.createdAt));
+        }
+        return entries;
     }
 
     public synchronized List<MemoryItem> loadAll() {

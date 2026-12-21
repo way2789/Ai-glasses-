@@ -1,10 +1,33 @@
 # AI Glass Companion (`com.way2789.aiglass`)
 
-중국산 AI 글래스 연동 안드로이드 컴패니언 앱 (`v1.4`, `versionCode 5`).
+중국산 AI 글래스 연동 안드로이드 컴패니언 앱 (`v1.5`, `versionCode 6`).
 Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리나 Gemini API 키 없이 순수 Android SDK로 동작합니다.
 
 - **APK 다운로드**: [`dist/AIGlassCompanion.apk`](https://github.com/way2789/Ai-glasses-/raw/main/dist/AIGlassCompanion.apk)
 - **버전 정보(앱 내 업데이트 확인용)**: [`dist/version.json`](https://raw.githubusercontent.com/way2789/Ai-glasses-/main/dist/version.json)
+
+## v1.5 변경사항 — UI 다듬기 & 기능 4종 추가
+- **리퀴드 글래스 컴팩트 플로팅 독 (접기/펼치기)** (`res/layout/activity_main.xml`, `MainActivity`):
+  - 하단 상주 바를 `bg_glass_dock` 다크 유리 독으로 다듬고, 기본은 **한 줄 컴팩트 독**(`사진` · `음성` · `번역` · `실시간 통역` · 최근 사진 썸네일 · `▼/▲` 접기/펼치기 토글)만 표시해 상주 Gemini 화면을 넓게 확보합니다. 접기/펼침 상태는 `aiglass_prefs`의 `dock_expanded`에 저장됩니다.
+  - 위쪽 상태 배지 줄에는 **글래스 연결 상태 배지**(`○ 글래스 미연결` / `● 글래스 연결됨`, BLE 연결 시 강조) · **`● Gemini 상주` 배지** · **활성 모드 칩**(실시간 번역 ON · 음성 대기 ON · 사진 자동 …)을 표시합니다.
+  - 펼침 영역: 전체 퀵 독(`앞 설명` · `글자 인식` · `기억` · `BLE` · `루틴`) + 모드 토글(`음성 대기` / `사진 자동` / `응답 읽기` / `실시간 번역`) + 목표 언어 선택 + 가로 스크롤 빠른 질문 칩 + 최근 사진 썸네일 바 + 상태 로그.
+  - 드로어블 다듬기: `bg_glass_panel` · `bg_glass_card` · `bg_glass_dock` · `bg_glass_subtitle`(반투명 다크 유리 + 상단 하이라이트), `bg_glass_pill`(상태 배지), `bg_glass_chip`/`bg_glass_chip_accent`(칩), `bg_photo_thumb`(둥근 썸네일 테두리).
+- **실시간 연속 번역 모드 (동시통역)** (`MainActivity`, `VoiceCommandHelper`, `core/VoiceCommandRouter`, `GeminiBridge`):
+  - 상주 독의 `실시간 통역` 버튼(또는 펼침 영역 `실시간 번역 ON/OFF` 토글)으로 켜고, `목표 언어: 한국어↔영어 / 한국어↔일본어 / 자동→한국어 ▾` 버튼으로 목표 언어를 고릅니다(`aiglass_prefs`에 저장).
+  - 켜져 있으면 `SpeechRecognizer`가 부분 인식(`EXTRA_PARTIAL_RESULTS`)을 포함한 연속 청취를 하고, 최종 인식 문장을 번역 전용 프롬프트(`"다음 문장을 자연스러운 [목표언어]로만 짧게 번역해 줘(설명 없이 번역문만): ..."`)로 상주 Gemini에 조용히(토스트/클립보드 덮어쓰기 없이 `sendToInAppGemini(..., announce=false)`) 전송합니다.
+  - 앱 상단에 **플로팅 번역 자막 카드**(`cardLiveSubtitle`)를 띄워 원문(`tvLiveSource`)과 번역 결과(`tvLiveTranslation`)를 크게 보여주고, Gemini 응답이 오면 카드에 반영하면서 TTS로 즉시 읽습니다(다시 듣기 / 닫기 버튼 포함). TTS 동안 연속 듣기를 잠시 멈추고 발화 종료 후 자동 재개하며, 응답이 15초 이상 없으면 다시 듣기로 복귀합니다.
+  - 한국어↔영어·한국어↔일본어는 들린 말에 한글이 있으면 상대 언어로, 없으면 한국어로 번역합니다(`VoiceCommandRouter.liveTranslateTarget`). 자막용 번역문 정리(마크다운·`번역:` 머리말 제거)는 `VoiceCommandRouter.cleanTranslationResult`.
+- **최근 사진 썸네일 프리뷰 & 원터치 재전송** (`MainActivity`, `activity_main.xml`):
+  - 최근 촬영/글래스 수신 사진(`latestPhotoUri`, `aiglass_prefs`의 `latest_photo_uri`에 저장)이 있으면 컴팩트 독 옆에 작은 둥근 썸네일(`ivDockThumb`)을, 펼침 영역에 `이 사진으로 질문 ▸` 바(`llPhotoThumbBar`)를 표시합니다.
+  - 썸네일을 탭하면 큰 미리보기 다이얼로그(`다시 찍기` / `앞 설명` / `번역` / `글자 인식` / `닫기`)가 열려 바로 재전송할 수 있습니다.
+- **자주 쓰는 빠른 질문 칩** (`QuickPromptStore`, `core/QuickPromptLogic`, `HorizontalScrollView`):
+  - 기본 칩 4종(`영어로 말해줘`, `핵심만 3줄 요약`, `이거 얼마야?`, `일본어로 번역`)이 최초 1회 `filesDir/quick_prompts.json`에 시드됩니다. 탭하면 상주 Gemini에 즉시 전송되고, `attachPhoto`가 켜진 칩은 최근 사진이 있으면 자동으로 함께 첨부합니다.
+  - `+ 추가` 칩으로 제목/프롬프트/사진 첨부 여부를 입력해 최대 24개까지 추가하고, 칩을 길게 누르면 삭제합니다.
+- **기억 검색 & 내보내기** (`MemoryStore`, `core/MemoryLogic`, `activity_main.xml`, `MainActivity`):
+  - 기억 탭 상단의 검색 입력창(`etMemorySearch`)으로 내용·날짜·시각을 실시간 필터링합니다(공백 구분 다중 토큰 AND, 예: `12-21 우유`, `2026-12-21`, `14:30`). 상단에 `표시 N / 전체 M개` 카운트를 표시합니다.
+  - `내보내기 (공유·복사·저장)` 버튼: 현재 목록(검색 중이면 검색 결과)을 날짜별 마크다운으로 정리해 `공유 시트로 보내기`(`Intent.ACTION_SEND` + `ApkFileProvider`의 `export` 경로 `cacheDir/exports/memories.txt`) / `클립보드에 복사` / `파일로 저장`(`getExternalFilesDir/exports/memories_YYYYMMDD_HHmmss.md`) 중 선택할 수 있습니다.
+- **테스트**: `QuickPromptLogicTest`, `MemoryLogicTest`, `LiveTranslateLogicTest` 추가(`bash test/run_tests.sh` 전체 통과).
+- **버전**: `versionCode 6`, `versionName 1.5`.
 
 ## v1.4 변경사항 — 루틴(자동 실행) 기능
 - **루틴 저장소 (`RoutineStore` + `core/RoutineLogic`)**: `filesDir/routines.json`에 루틴을 저장합니다. 각 루틴은 `id`, `title`, `triggerType`(`TIME` | `ON_BLE_CONNECT` | `ON_APP_START` | `MANUAL`), `hour`/`minute`, `actionType`(`GEMINI_PROMPT` | `MEMORY_SUMMARY` | `MODE_PRESET` | `TTS_SAY`), `actionPayload`, `enabled`, `lastRunDate`를 가집니다. 최초 1회 아래 샘플 3종이 자동 시드됩니다(설치 직후 이미 지난 시각의 TIME 루틴은 오늘 실행된 것으로 표시해 내일부터 정상 실행).
@@ -44,10 +67,10 @@ Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리�
 1. **Apple 스타일 Liquid Glass UI**
    - **Gemini(상주 기본 화면)**: 앱 내 `WebView` (`https://gemini.google.com/app`, 구글 계정 로그인 유지, `onShowFileChooser` 사진 첨부, 외부 앱 스킴 차단, 응답 자동 TTS)
    - **홈(오버레이)**: 캡처 미리보기, 사진 촬영·동영상 녹화·음성 녹음(AAC `.m4a`), 핸즈프리 음성 명령(`SpeechRecognizer` + `TTS`), 인앱 Gemini 즉시 분석 버튼
-   - **기억(오버레이)**: 온디바이스 `MemoryStore` (`memories.json`) — 메모/음성 기억 저장, 실시간 검색, 탭 시 TTS 읽어주기, 길게 눌러 삭제
+   - **기억(오버레이)**: 온디바이스 `MemoryStore` (`memories.json`) — 메모/음성 기억 저장, 내용·날짜·시각 실시간 검색(`core/MemoryLogic`), 탭 시 TTS 읽어주기, 길게 눌러 삭제, 마크다운 내보내기(공유·복사·파일 저장)
    - **BLE(오버레이)**: `BleGlassesTransport` — 주변 BLE 글래스 스캔(10초), GATT 서비스/캐릭터리스틱 UUID 전체 덤프 및 복사, CCCD `0x2902` Notify/Indicate 구독, `writeCommand` 패킷 전송, BLE 이미지 패킷 수신 훅(`onPhotoReceived`), `BluetoothAudioRouter` HFP/BLE 통화 오디오 라우팅
    - **루틴(오버레이, v1.4)**: `RoutineStore` + `core/RoutineLogic` — 매일 지정 시각 · 글래스 연결 시 · 앱 시작 시 · 수동 실행 트리거와 Gemini 질문 / 기억 요약 / 모드 프리셋 / TTS 안내 동작을 조합한 루틴 등록·목록·즉시 실행·켜기/끄기·삭제, `AlarmManager` + 포그라운드 1분 체크 + 알림 폴백
-   - **상주 바**: 리퀴드 글래스 퀵 독(사진·음성·번역·앞 설명·글자 인식·기억·BLE·루틴) + `음성 대기` / `사진 자동` / `응답 읽기` 토글
+   - **상주 독(v1.5)**: 접기/펼치기 리퀴드 글래스 컴팩트 플로팅 독(사진·음성·번역·실시간 통역·썸네일·▲/▼) + 펼침 영역(앞 설명·글자 인식·기억·BLE·루틴, `음성 대기` / `사진 자동` / `응답 읽기` / `실시간 번역` 토글, 목표 언어 선택, 빠른 질문 칩, 최근 사진 재전송) + 상태 배지(글래스 연결·Gemini 상주·활성 모드) + 플로팅 실시간 번역 자막 카드
 2. **Gemini 연동 (API 키 없음, 전부 앱 안에서 해결)**
    - 상주 Gemini WebView에 프롬프트 자동 입력 + 사진 자동 첨부 + 전송 (외부 Gemini 앱/브라우저로 나가지 않음)
    - 프롬프트는 클립보드에도 복사되어 실패 시 수동 붙여넣기 가능
@@ -58,7 +81,7 @@ Gemini 웹과 협업해 설계·검토·구현했으며, 외부 라이브러리�
 ## 빌드 방법 (Gradle 없음)
 ```bash
 cd work/ai-glass-companion
-bash test/run_tests.sh       # 순수 Java 코어 테스트 (GeminiWebPolicy, VoiceCommandRouter, PhotoAutoPolicy, ResponseTextPolicy, RoutineLogic)
+bash test/run_tests.sh       # 순수 Java 코어 테스트 (GeminiWebPolicy, VoiceCommandRouter, PhotoAutoPolicy, ResponseTextPolicy, RoutineLogic, QuickPromptLogic, MemoryLogic, LiveTranslateLogic)
 bash build.sh                 # dist/AIGlassCompanion.apk 생성 및 서명 + downloads/AIGlassCompanion.apk 복사
 ```
 - 툴체인: `/workspace/.local/apkbuild` (JDK 17, Android SDK 34, `aapt2` / `javac` / `d8` / `zipalign` / `apksigner`)

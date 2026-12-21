@@ -1,6 +1,6 @@
 {
-  "versionCode": 5,
-  "versionName": "1.4",
+  "versionCode": 6,
+  "versionName": "1.5",
   "apkUrl": "https://github.com/way2789/Ai-glasses-/raw/main/dist/AIGlassCompanion.apk",
-  "notes": "v1.4: 시간·글래스 연결 기반 루틴 자동 실행 및 관리 기능 추가"
+  "notes": "v1.5: 리퀴드 글래스 컴팩트 독(접기/펼치기), 실시간 연속 번역 자막+TTS, 사진 썸네일 재전송, 빠른 질문 칩, 기억 검색·내보내기"
 }

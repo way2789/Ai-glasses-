@@ -32,6 +32,12 @@ public class ApkFileProvider extends ContentProvider {
     public static final String GLASS_PHOTO_PATH = "glass_photo";
     public static final String JPEG_MIME = "image/jpeg";
 
+    // v1.5: memory export text served to the share sheet (cacheDir/exports/memories.txt)
+    public static final String EXPORT_DIR = "exports";
+    public static final String EXPORT_PATH = "export";
+    public static final String EXPORT_NAME = "memories.txt";
+    public static final String TEXT_MIME = "text/plain";
+
     public static File apkFile(Context context) {
         File dir = new File(context.getCacheDir(), UPDATE_DIR);
         return new File(dir, APK_NAME);
@@ -49,6 +55,18 @@ public class ApkFileProvider extends ContentProvider {
         return Uri.parse("content://" + AUTHORITY + "/" + GLASS_PHOTO_PATH + "/" + file.getName());
     }
 
+    public static File exportDir(Context context) {
+        return new File(context.getCacheDir(), EXPORT_DIR);
+    }
+
+    public static File exportFile(Context context) {
+        return new File(exportDir(context), EXPORT_NAME);
+    }
+
+    public static Uri exportUri() {
+        return Uri.parse("content://" + AUTHORITY + "/" + EXPORT_PATH + "/" + EXPORT_NAME);
+    }
+
     /** Resolve a glass photo content URI back to its cache file, or null for other URI shapes. */
     private static File glassPhotoFor(Context context, Uri uri) {
         if (context == null || uri == null) return null;
@@ -63,6 +81,30 @@ public class ApkFileProvider extends ContentProvider {
         return new File(glassPhotoDir(context), name);
     }
 
+    /** Resolve a memory export content URI back to its cache file, or null for other URI shapes. */
+    private static File exportFor(Context context, Uri uri) {
+        if (context == null || uri == null) return null;
+        String path = uri.getPath();
+        if (path == null) return null;
+        String prefix = "/" + EXPORT_PATH + "/";
+        if (!path.startsWith(prefix)) return null;
+        String name = path.substring(prefix.length());
+        if (name.isEmpty() || name.contains("/") || name.contains("\\") || name.contains("..")) {
+            return null;
+        }
+        return new File(exportDir(context), name);
+    }
+
+    /** Glass photo or memory export file addressed by the URI, or null for the update APK path. */
+    private static File servedFile(Context context, Uri uri) {
+        if (context == null || uri == null) return null;
+        String path = uri.getPath();
+        if (path == null) return null;
+        if (path.startsWith("/" + GLASS_PHOTO_PATH + "/")) return glassPhotoFor(context, uri);
+        if (path.startsWith("/" + EXPORT_PATH + "/")) return exportFor(context, uri);
+        return null;
+    }
+
     @Override
     public boolean onCreate() {
         return true;
@@ -74,6 +116,9 @@ public class ApkFileProvider extends ContentProvider {
         if (glassPhotoFor(context, uri) != null) {
             return JPEG_MIME;
         }
+        if (exportFor(context, uri) != null) {
+            return TEXT_MIME;
+        }
         return APK_MIME;
     }
 
@@ -84,10 +129,12 @@ public class ApkFileProvider extends ContentProvider {
             throw new FileNotFoundException("ApkFileProvider: no context");
         }
         File file;
-        if (uri != null && uri.getPath() != null && uri.getPath().startsWith("/" + GLASS_PHOTO_PATH + "/")) {
-            file = glassPhotoFor(context, uri);
+        if (uri != null && uri.getPath() != null
+                && (uri.getPath().startsWith("/" + GLASS_PHOTO_PATH + "/")
+                || uri.getPath().startsWith("/" + EXPORT_PATH + "/"))) {
+            file = servedFile(context, uri);
             if (file == null) {
-                throw new FileNotFoundException("ApkFileProvider: invalid photo uri " + uri);
+                throw new FileNotFoundException("ApkFileProvider: invalid uri " + uri);
             }
         } else {
             file = apkFile(context);
@@ -100,8 +147,8 @@ public class ApkFileProvider extends ContentProvider {
 
     @Override
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
-        File photo = glassPhotoFor(getContext(), uri);
-        if (photo == null || !photo.exists()) {
+        File served = servedFile(getContext(), uri);
+        if (served == null || !served.exists()) {
             return null;
         }
         String[] cols = projection != null
@@ -111,9 +158,9 @@ public class ApkFileProvider extends ContentProvider {
         Object[] row = new Object[cols.length];
         for (int i = 0; i < cols.length; i++) {
             if (OpenableColumns.DISPLAY_NAME.equals(cols[i])) {
-                row[i] = photo.getName();
+                row[i] = served.getName();
             } else if (OpenableColumns.SIZE.equals(cols[i])) {
-                row[i] = photo.length();
+                row[i] = served.length();
             } else {
                 row[i] = null;
             }

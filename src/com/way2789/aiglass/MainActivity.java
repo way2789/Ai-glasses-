@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.TimePickerDialog;
 import android.bluetooth.BluetoothDevice;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentValues;
@@ -22,27 +23,38 @@ import android.provider.MediaStore;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.WebView;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.way2789.aiglass.core.MemoryLogic;
 import com.way2789.aiglass.core.PhotoAutoPolicy;
+import com.way2789.aiglass.core.QuickPromptLogic;
 import com.way2789.aiglass.core.ResponseTextPolicy;
 import com.way2789.aiglass.core.RoutineLogic;
 import com.way2789.aiglass.core.VoiceCommandRouter;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -81,6 +93,12 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private static final String KEY_VOICE_STANDBY = "voice_standby";
     private static final String KEY_PHOTO_AUTO_MODE = "photo_auto_mode";
     private static final String KEY_TTS_READ = "tts_read";
+    // v1.5
+    private static final String KEY_LIVE_TRANSLATE = "live_translate";
+    private static final String KEY_LIVE_TRANSLATE_MODE = "live_translate_mode";
+    private static final String KEY_DOCK_EXPANDED = "dock_expanded";
+    private static final String KEY_LATEST_PHOTO = "latest_photo_uri";
+    private static final long LIVE_TRANSLATE_TIMEOUT_MS = 15_000L;
     private static final String TTS_UTTERANCE_PREFIX = "aiglass_tts_";
 
     private TextView tvTransportStatus;
@@ -94,6 +112,17 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private Button btnDockPhoto, btnDockVoice, btnDockTranslate, btnDockDescribe, btnDockRecognize,
             btnDockMemory, btnDockBle, btnDockRoutine;
     private Button btnVoiceStandby, btnPhotoAutoMode, btnTtsRead;
+
+    // v1.5: collapsible glass dock · live translate · quick chips · photo thumbnail
+    private View dockExpanded;
+    private Button btnDockToggle, btnDockLiveTranslate, btnLiveTranslate, btnLiveTranslateLang;
+    private TextView tvGlassBadge, tvActiveModeChip, tvMemoryCount;
+    private ImageView ivDockThumb, ivDockThumbLarge;
+    private View llPhotoThumbBar;
+    private LinearLayout llQuickPromptChips;
+    private View cardLiveSubtitle;
+    private TextView tvLiveTarget, tvLiveSource, tvLiveTranslation;
+    private QuickPromptStore quickPromptStore;
 
     private WebView webGemini;
 
@@ -149,6 +178,16 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private String lastSentPrompt = "";
     private String lastSpokenResponse = "";
 
+    // v1.5: 실시간 연속 번역
+    private boolean liveTranslateEnabled = false;
+    private String liveTranslateMode = VoiceCommandRouter.LIVE_MODE_DEFAULT;
+    private boolean pendingLiveTranslation = false;
+    private String pendingLiveSourceText = "";
+    private String lastLiveTranslation = "";
+    private Runnable liveTimeoutRunnable;
+    private boolean dockExpandedVisible = false;
+    private boolean bleConnected = false;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -159,6 +198,15 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         ttsReadEnabled = prefs.getBoolean(KEY_TTS_READ, true);
         photoAutoMode = PhotoAutoPolicy.fromName(
                 prefs.getString(KEY_PHOTO_AUTO_MODE, PhotoAutoPolicy.Mode.AUTO_DESCRIBE.name()));
+        // v1.5: 실시간 번역 · 독 펼침 상태 · 최근 사진 복원
+        liveTranslateEnabled = prefs.getBoolean(KEY_LIVE_TRANSLATE, false);
+        liveTranslateMode = VoiceCommandRouter.normalizeLiveMode(
+                prefs.getString(KEY_LIVE_TRANSLATE_MODE, VoiceCommandRouter.LIVE_MODE_DEFAULT));
+        dockExpandedVisible = prefs.getBoolean(KEY_DOCK_EXPANDED, false);
+        String savedPhoto = prefs.getString(KEY_LATEST_PHOTO, "");
+        if (savedPhoto != null && !savedPhoto.isEmpty()) {
+            latestPhotoUri = Uri.parse(savedPhoto);
+        }
 
         memoryStore = new MemoryStore(this);
         tts = new TextToSpeech(this, this);
@@ -169,6 +217,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         bindViews();
         setupNavigation();
         setupVoiceHelper();
+        if (voiceHelper != null) voiceHelper.setLiveTranslateMode(liveTranslateEnabled);
         setupHomeActions();
         setupResidentBar();
         setupMemoryTab();
@@ -182,13 +231,16 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
         tvTransportStatus.setText("모드: " + activeTransport.getModeName());
         updateResidentUi();
+        if (liveTranslateEnabled) {
+            showLiveSubtitle("", "말하면 바로 번역합니다 (" + liveTranslateMode + ")");
+        }
         // 기본 첫 화면: 상주 중인 Gemini WebView
         switchTab(TAB_GEMINI);
         requestAppPermissions();
 
         // 앱 시작 시 1회 백그라운드로 새 버전 확인
         webGemini.postDelayed(() -> checkForUpdates(true), 800);
-        if (voiceStandbyEnabled) {
+        if (isContinuousListeningActive()) {
             maybeResumeStandby(1200);
         }
 
@@ -218,6 +270,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         webGemini = findViewById(R.id.webGemini);
         etMemoryInput = findViewById(R.id.etMemoryInput);
         etMemorySearch = findViewById(R.id.etMemorySearch);
+        tvMemoryCount = findViewById(R.id.tvMemoryCount);
         tvGattUuids = findViewById(R.id.tvGattUuids);
         btnCheckUpdate = findViewById(R.id.btnCheckUpdate);
     }
@@ -279,12 +332,26 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 audioRouter.stopBluetoothVoiceRoute();
                 logAction(errorMessage);
                 if (errorMessage != null && errorMessage.contains("권한")) {
-                    setVoiceStandby(false);
+                    if (liveTranslateEnabled) setLiveTranslate(false);
+                    if (voiceStandbyEnabled) setVoiceStandby(false);
                     return;
                 }
-                if (voiceStandbyEnabled) {
+                if (isContinuousListeningActive()) {
                     maybeResumeStandby(900);
                 }
+            }
+
+            @Override
+            public void onLiveTranslateHeard(String text) {
+                handleLiveTranslateUtterance(text);
+            }
+
+            @Override
+            public void onPartialHeard(String partialText) {
+                if (!liveTranslateEnabled) return;
+                if (pendingLiveTranslation) return; // 이전 문장 번역 중에는 새 원문으로 덮지 않는다
+                if (partialText == null || partialText.trim().isEmpty()) return;
+                showLiveSubtitle(partialText.trim(), "…");
             }
         });
     }
@@ -292,10 +359,15 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     /**
      * v1.3: BLE/블루투스 오디오 스트림 등 외부에서 인식된 음성 텍스트를 음성 명령과 동일한
      * 파이프라인(기억/번역/설명/인식/자유발화→상주 Gemini)으로 넘기는 진입점.
+     * v1.5: 실시간 번역 모드 중에는 명령 라우팅 없이 번역 파이프라인으로 보낸다.
      */
     public void onExternalAudioRecognized(String text) {
         if (text == null || text.trim().isEmpty()) return;
         String trimmed = text.trim();
+        if (liveTranslateEnabled) {
+            handleLiveTranslateUtterance(trimmed);
+            return;
+        }
         VoiceCommandHelper.CommandType type = VoiceCommandHelper.classify(trimmed);
         String payload = VoiceCommandHelper.payloadFor(type, trimmed);
         dispatchCommand(type, trimmed, payload);
@@ -351,8 +423,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             }
         }
 
-        // 앱이 TTS를 직접 울리지 않은 경우(자유 발화 전송, 사진 전송 등)에도 상시 대기라면 다시 듣는다.
-        if (voiceStandbyEnabled && !ttsBusy) {
+        // 앱이 TTS를 직접 울리지 않은 경우(자유 발화 전송, 사진 전송 등)에도 연속 듣기 상태라면 다시 듣는다.
+        if (isContinuousListeningActive() && !ttsBusy) {
             maybeResumeStandby(900);
         }
     }
@@ -397,6 +469,24 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         btnDockBle = findViewById(R.id.btnDockBle);
         btnDockRoutine = findViewById(R.id.btnDockRoutine);
 
+        // v1.5: 접기/펼치기 독 · 상태 배지 · 실시간 번역 · 빠른 질문 칩 · 사진 썸네일
+        dockExpanded = findViewById(R.id.dockExpanded);
+        btnDockToggle = findViewById(R.id.btnDockToggle);
+        btnDockLiveTranslate = findViewById(R.id.btnDockLiveTranslate);
+        btnLiveTranslate = findViewById(R.id.btnLiveTranslate);
+        btnLiveTranslateLang = findViewById(R.id.btnLiveTranslateLang);
+        tvGlassBadge = findViewById(R.id.tvGlassBadge);
+        tvActiveModeChip = findViewById(R.id.tvActiveModeChip);
+        ivDockThumb = findViewById(R.id.ivDockThumb);
+        ivDockThumbLarge = findViewById(R.id.ivDockThumbLarge);
+        llPhotoThumbBar = findViewById(R.id.llPhotoThumbBar);
+        llQuickPromptChips = findViewById(R.id.llQuickPromptChips);
+        cardLiveSubtitle = findViewById(R.id.cardLiveSubtitle);
+        tvLiveTarget = findViewById(R.id.tvLiveTarget);
+        tvLiveSource = findViewById(R.id.tvLiveSource);
+        tvLiveTranslation = findViewById(R.id.tvLiveTranslation);
+        quickPromptStore = new QuickPromptStore(this);
+
         btnDockPhoto.setOnClickListener(v -> capturePhoto());
         btnDockVoice.setOnClickListener(v -> toggleVoiceListening());
         btnDockTranslate.setOnClickListener(v -> runPromptWithPhoto(GeminiBridge.PROMPT_TRANSLATE));
@@ -412,6 +502,16 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             refreshRoutineList();
         });
 
+        btnDockLiveTranslate.setOnClickListener(v -> setLiveTranslate(!liveTranslateEnabled));
+        btnLiveTranslate.setOnClickListener(v -> setLiveTranslate(!liveTranslateEnabled));
+        btnLiveTranslateLang.setOnClickListener(v -> showLiveTranslateModeDialog());
+        btnDockToggle.setOnClickListener(v -> setDockExpanded(!dockExpandedVisible));
+        ivDockThumb.setOnClickListener(v -> showPhotoPreviewDialog());
+        llPhotoThumbBar.setOnClickListener(v -> showPhotoPreviewDialog());
+
+        findViewById(R.id.btnLiveSubtitleClose).setOnClickListener(v -> hideLiveSubtitle());
+        findViewById(R.id.btnLiveSubtitleReplay).setOnClickListener(v -> replayLiveTranslation());
+
         btnVoiceStandby.setOnClickListener(v -> setVoiceStandby(!voiceStandbyEnabled));
         btnPhotoAutoMode.setOnClickListener(v -> {
             photoAutoMode = PhotoAutoPolicy.next(photoAutoMode);
@@ -425,6 +525,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             updateResidentUi();
             logAction("Gemini 응답 TTS 읽기: " + (ttsReadEnabled ? "ON" : "OFF"));
         });
+
+        setDockExpanded(dockExpandedVisible);
+        updatePhotoThumbUi();
+        rebuildQuickPromptChips();
     }
 
     private void updateResidentUi() {
@@ -434,6 +538,28 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 "사진 자동: " + PhotoAutoPolicy.label(photoAutoMode));
         setToggleStyle(btnTtsRead, ttsReadEnabled,
                 "응답 읽기 " + (ttsReadEnabled ? "ON" : "OFF"));
+        setToggleStyle(btnLiveTranslate, liveTranslateEnabled,
+                "실시간 번역 " + (liveTranslateEnabled ? "ON" : "OFF"));
+        setToggleStyle(btnDockLiveTranslate, liveTranslateEnabled,
+                liveTranslateEnabled ? "실시간 통역 ON" : "실시간 통역");
+        if (btnLiveTranslateLang != null) {
+            btnLiveTranslateLang.setText("목표 언어: " + liveTranslateMode + " ▾");
+        }
+        updateModeChip();
+    }
+
+    private void updateModeChip() {
+        if (tvActiveModeChip == null) return;
+        List<String> chips = new ArrayList<>();
+        if (liveTranslateEnabled) chips.add("실시간 번역 ON · " + liveTranslateMode);
+        if (voiceStandbyEnabled) chips.add("음성 대기 ON");
+        if (photoAutoMode != PhotoAutoPolicy.Mode.OFF) chips.add("사진 자동 " + PhotoAutoPolicy.label(photoAutoMode));
+        if (chips.isEmpty()) {
+            tvActiveModeChip.setVisibility(View.GONE);
+        } else {
+            tvActiveModeChip.setVisibility(View.VISIBLE);
+            tvActiveModeChip.setText(TextUtils.join(" · ", chips));
+        }
     }
 
     private void setToggleStyle(Button button, boolean active, String label) {
@@ -463,19 +589,29 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             }
         } else {
             cancelStandbyResume();
-            if (voiceHelper.isListening()) voiceHelper.stopListening();
+            if (!liveTranslateEnabled && voiceHelper.isListening()) voiceHelper.stopListening();
         }
         updateResidentUi();
         logAction("상시 음성 대기: " + (enabled ? "ON (말이 끝나면 자동으로 다시 듣습니다)" : "OFF"));
     }
 
+    /** v1.5: 음성 대기 또는 실시간 번역 중 하나라도 켜져 있으면 말이 끝난 뒤 계속 다시 듣는다. */
+    private boolean isContinuousListeningActive() {
+        return voiceStandbyEnabled || liveTranslateEnabled;
+    }
+
     private void maybeResumeStandby(long delayMs) {
-        if (!voiceStandbyEnabled) return;
+        if (!isContinuousListeningActive()) return;
         cancelStandbyResume();
         standbyRestartRunnable = () -> {
-            if (!voiceStandbyEnabled || !resumed) return;
+            if (!isContinuousListeningActive() || !resumed) return;
             if (tts != null && tts.isSpeaking()) {
                 mainHandler.postDelayed(standbyRestartRunnable, 500);
+                return;
+            }
+            if (liveTranslateEnabled && pendingLiveTranslation) {
+                // 실시간 번역 응답을 기다리는 중에는 다시 듣지 않는다(시간 초과 시 재개).
+                mainHandler.postDelayed(standbyRestartRunnable, 400);
                 return;
             }
             if (voiceHelper == null || voiceHelper.isListening()) return;
@@ -492,12 +628,148 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         }
     }
 
+    // ------------------------------------------------------------------ v1.5 실시간 연속 번역
+
+    private void setLiveTranslate(boolean enabled) {
+        liveTranslateEnabled = enabled;
+        prefs.edit().putBoolean(KEY_LIVE_TRANSLATE, enabled).apply();
+        if (voiceHelper != null) voiceHelper.setLiveTranslateMode(enabled);
+        if (enabled) {
+            pendingLiveTranslation = false;
+            cancelLiveTimeout();
+            showLiveSubtitle("", "말하면 바로 번역합니다 (" + liveTranslateMode + ")");
+            if (voiceHelper != null && !voiceHelper.isListening()) {
+                audioRouter.startBluetoothVoiceRoute();
+                voiceHelper.startListening();
+            }
+            logAction("실시간 번역: ON (" + liveTranslateMode + ")");
+        } else {
+            pendingLiveTranslation = false;
+            cancelLiveTimeout();
+            hideLiveSubtitle();
+            if (!voiceStandbyEnabled) {
+                cancelStandbyResume();
+                if (voiceHelper != null && voiceHelper.isListening()) voiceHelper.stopListening();
+            } else {
+                maybeResumeStandby(400);
+            }
+            logAction("실시간 번역: OFF");
+        }
+        updateResidentUi();
+    }
+
+    private void showLiveTranslateModeDialog() {
+        List<String> modes = VoiceCommandRouter.liveTranslateModes();
+        int checked = modes.indexOf(liveTranslateMode);
+        new AlertDialog.Builder(this)
+                .setTitle("실시간 번역 목표 언어")
+                .setSingleChoiceItems(modes.toArray(new String[0]), checked, (dialog, which) -> {
+                    setLiveTranslateMode(modes.get(which));
+                    dialog.dismiss();
+                })
+                .setNegativeButton("닫기", null)
+                .show();
+    }
+
+    private void setLiveTranslateMode(String mode) {
+        liveTranslateMode = VoiceCommandRouter.normalizeLiveMode(mode);
+        prefs.edit().putString(KEY_LIVE_TRANSLATE_MODE, liveTranslateMode).apply();
+        updateResidentUi();
+        if (liveTranslateEnabled && !pendingLiveTranslation) {
+            showLiveSubtitle("", "말하면 바로 번역합니다 (" + liveTranslateMode + ")");
+        }
+        logAction("실시간 번역 목표 언어: " + liveTranslateMode);
+    }
+
+    /** 실시간 번역: 음성으로 들어온 문장을 번역 전용 프롬프트로 상주 Gemini에 조용히 보낸다. */
+    private void handleLiveTranslateUtterance(String text) {
+        if (!liveTranslateEnabled) return;
+        if (text == null) return;
+        String heard = text.trim();
+        if (heard.isEmpty()) return;
+        String prompt = VoiceCommandRouter.liveTranslatePrompt(heard, liveTranslateMode);
+        if (prompt.isEmpty()) return;
+
+        pendingLiveSourceText = heard;
+        pendingLiveTranslation = true;
+        lastSentPrompt = prompt;
+        lastSpokenResponse = "";
+        showLiveSubtitle(heard, "번역 중…");
+        GeminiBridge.sendToInAppGemini(this, webGemini, null, prompt, false);
+        scheduleLiveTimeout();
+        logAction("실시간 번역 (" + VoiceCommandRouter.liveTranslateTarget(heard, liveTranslateMode)
+                + "): " + shorten(heard, 30));
+    }
+
+    private void scheduleLiveTimeout() {
+        cancelLiveTimeout();
+        liveTimeoutRunnable = () -> {
+            if (!pendingLiveTranslation || !liveTranslateEnabled) return;
+            pendingLiveTranslation = false;
+            showLiveSubtitle(pendingLiveSourceText, "응답이 없어 다시 듣습니다…");
+            logAction("실시간 번역 응답 시간 초과 · 다시 듣는 중");
+            maybeResumeStandby(400);
+        };
+        mainHandler.postDelayed(liveTimeoutRunnable, LIVE_TRANSLATE_TIMEOUT_MS);
+    }
+
+    private void cancelLiveTimeout() {
+        if (liveTimeoutRunnable != null) {
+            mainHandler.removeCallbacks(liveTimeoutRunnable);
+            liveTimeoutRunnable = null;
+        }
+    }
+
+    private void showLiveSubtitle(String source, String translation) {
+        if (cardLiveSubtitle == null) return;
+        cardLiveSubtitle.setVisibility(View.VISIBLE);
+        if (tvLiveTarget != null) tvLiveTarget.setText("실시간 번역 · " + liveTranslateMode);
+        if (tvLiveSource != null) tvLiveSource.setText(source == null ? "" : source);
+        if (tvLiveTranslation != null) {
+            tvLiveTranslation.setText(translation == null ? "" : translation);
+            String trimmedTranslation = translation == null ? "" : translation.trim();
+            if (trimmedTranslation.length() > 1 && !"번역 중…".equals(trimmedTranslation)
+                    && !trimmedTranslation.startsWith("말하면") && !trimmedTranslation.startsWith("실시간 번역 대기")) {
+                lastLiveTranslation = trimmedTranslation;
+            }
+        }
+    }
+
+    private void hideLiveSubtitle() {
+        if (cardLiveSubtitle != null) cardLiveSubtitle.setVisibility(View.GONE);
+    }
+
+    private void replayLiveTranslation() {
+        if (lastLiveTranslation == null || lastLiveTranslation.trim().isEmpty()) {
+            Toast.makeText(this, "다시 들려줄 번역이 없습니다.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        speak(lastLiveTranslation);
+    }
+
     // ------------------------------------------------------------------ Gemini 응답 TTS 읽기
 
     private void onGeminiResponse(String text) {
         if (text == null) return;
         String cleaned = ResponseTextPolicy.cleanForSpeech(text);
         if (cleaned.isEmpty()) return;
+
+        // v1.5: 실시간 번역 응답 → 플로팅 자막 카드 업데이트 + TTS 즉시 읽기(발화 후 연속 듣기 재개)
+        if (pendingLiveTranslation) {
+            if (ResponseTextPolicy.isUserEcho(cleaned, lastSentPrompt)) return;
+            pendingLiveTranslation = false;
+            cancelLiveTimeout();
+            if (!liveTranslateEnabled) return;
+            if (ResponseTextPolicy.isSameResponse(cleaned, lastSpokenResponse)) return;
+            String translation = VoiceCommandRouter.cleanTranslationResult(text);
+            if (translation.isEmpty()) translation = cleaned;
+            lastSpokenResponse = cleaned;
+            showLiveSubtitle(pendingLiveSourceText, translation);
+            logAction("실시간 번역 결과: " + shorten(translation, 40));
+            speak(translation);
+            return;
+        }
+
         if (!ttsReadEnabled) {
             logAction("Gemini 응답 도착 (" + cleaned.length() + "자 · 응답 읽기 OFF)");
             return;
@@ -550,6 +822,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             speak("저장했습니다.");
         });
 
+        findViewById(R.id.btnExportMemories).setOnClickListener(v -> exportMemories());
+
         etMemorySearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
@@ -579,8 +853,98 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private void refreshMemoryList(String query) {
         if (memoryAdapter == null) return;
         currentMemories.clear();
-        currentMemories.addAll(memoryStore.search(query));
+        currentMemories.addAll(memoryStore.filter(query));
         memoryAdapter.notifyDataSetChanged();
+        if (tvMemoryCount != null) {
+            int total = memoryStore.loadAll().size();
+            String q = query == null ? "" : query.trim();
+            if (q.isEmpty()) {
+                tvMemoryCount.setText("전체 " + total + "개");
+            } else {
+                tvMemoryCount.setText("검색 " + currentMemories.size() + " / 전체 " + total + "개");
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ v1.5 기억 내보내기
+
+    private void exportMemories() {
+        if (currentMemories.isEmpty()) {
+            Toast.makeText(this, "내보낼 기억이 없습니다.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<MemoryLogic.Entry> entries = MemoryStore.toEntries(new ArrayList<>(currentMemories));
+        final String markdown = MemoryLogic.exportMarkdown(entries, System.currentTimeMillis());
+        final String query = etMemorySearch.getText().toString().trim();
+        String title = "기억 내보내기 (" + entries.size() + "개" + (query.isEmpty() ? "" : " · 검색 결과") + ")";
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setItems(new String[]{"공유 시트로 보내기", "클립보드에 복사", "파일로 저장"}, (dialog, which) -> {
+                    if (which == 0) {
+                        shareMemoryExport(markdown);
+                    } else if (which == 1) {
+                        copyMemoryExport(markdown);
+                    } else {
+                        saveMemoryExport(markdown);
+                    }
+                })
+                .show();
+    }
+
+    private void shareMemoryExport(String markdown) {
+        File file = ApkFileProvider.exportFile(this);
+        try {
+            File dir = file.getParentFile();
+            if (dir != null && !dir.exists()) dir.mkdirs();
+            try (FileOutputStream fos = new FileOutputStream(file, false)) {
+                fos.write(markdown.getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            logAction("기억 내보내기 파일 준비 실패: " + e.getMessage());
+        }
+        Uri uri = ApkFileProvider.exportUri();
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, "AI Glass 기억 내보내기");
+        send.putExtra(Intent.EXTRA_TEXT, markdown);
+        if (file.exists()) {
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        try {
+            startActivity(Intent.createChooser(send, "기억 내보내기 공유"));
+            logAction("기억을 공유 시트로 내보냈습니다 (" + markdown.length() + "자)");
+        } catch (ActivityNotFoundException e) {
+            copyMemoryExport(markdown);
+        }
+    }
+
+    private void copyMemoryExport(String markdown) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("AI Glass 기억", markdown));
+            Toast.makeText(this, "기억을 클립보드에 복사했습니다.", Toast.LENGTH_SHORT).show();
+            logAction("기억을 클립보드에 복사했습니다 (" + markdown.length() + "자)");
+        }
+    }
+
+    private void saveMemoryExport(String markdown) {
+        try {
+            File base = getExternalFilesDir(null);
+            if (base == null) base = getCacheDir();
+            File dir = new File(base, "exports");
+            if (!dir.exists()) dir.mkdirs();
+            String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+            File out = new File(dir, "memories_" + stamp + ".md");
+            try (FileOutputStream fos = new FileOutputStream(out, false)) {
+                fos.write(markdown.getBytes(StandardCharsets.UTF_8));
+            }
+            Toast.makeText(this, "저장됨: " + out.getAbsolutePath(), Toast.LENGTH_LONG).show();
+            logAction("기억을 파일로 저장했습니다: " + out.getAbsolutePath());
+        } catch (Exception e) {
+            Toast.makeText(this, "파일 저장 실패: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            logAction("기억 파일 저장 실패: " + e.getMessage());
+        }
     }
 
     private void setupBleTab() {
@@ -599,8 +963,16 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             @Override
             public void onConnectionState(String statusText) {
                 tvTransportStatus.setText("BLE: " + statusText);
+                boolean connected = statusText != null && statusText.startsWith("연결됨");
+                bleConnected = connected;
+                if (tvGlassBadge != null) {
+                    tvGlassBadge.setText(connected ? "● 글래스 연결됨" : "○ 글래스 미연결");
+                    tvGlassBadge.setBackgroundResource(connected
+                            ? R.drawable.bg_glass_chip_accent : R.drawable.bg_glass_pill);
+                    tvGlassBadge.setTextColor(connected ? 0xFFFFFFFF : 0xCCFFFFFF);
+                }
                 // v1.4: 글래스(BLE) 연결 성공 시 ON_BLE_CONNECT 루틴 자동 실행
-                if (statusText != null && statusText.startsWith("연결됨")) {
+                if (connected) {
                     mainHandler.postDelayed(() -> runEventRoutines(RoutineLogic.Trigger.ON_BLE_CONNECT, "글래스 연결"), 300);
                 }
             }
@@ -1000,7 +1372,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     /** v1.3: 글래스(BLE)에서 사진이 들어왔을 때 BleGlassesTransport.onPhotoReceived가 부르는 진입점. */
     public void onPhotoReceived(Uri photoUri) {
         if (photoUri == null) return;
-        latestPhotoUri = photoUri;
+        setLatestPhoto(photoUri);
         try {
             ivPreview.setImageURI(photoUri);
         } catch (Exception ignored) {
@@ -1026,6 +1398,242 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         if (text == null) return "";
         String oneLine = text.replace('\n', ' ');
         return oneLine.length() <= max ? oneLine : oneLine.substring(0, max) + "…";
+    }
+
+    private int dp(int value) {
+        return Math.round(getResources().getDisplayMetrics().density * value);
+    }
+
+    // ------------------------------------------------------------------ v1.5 접기/펼치기 독 · 빠른 질문 칩 · 사진 썸네일
+
+    private void setDockExpanded(boolean expanded) {
+        dockExpandedVisible = expanded;
+        if (dockExpanded != null) {
+            dockExpanded.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        }
+        if (btnDockToggle != null) {
+            btnDockToggle.setText(expanded ? "▲" : "▼");
+        }
+        prefs.edit().putBoolean(KEY_DOCK_EXPANDED, expanded).apply();
+        if (expanded) {
+            rebuildQuickPromptChips();
+            updatePhotoThumbUi();
+        }
+    }
+
+    /** 빠른 질문 칩 줄을 quick_prompts.json 기준으로 다시 그린다(기본 칩 + 사용자 칩 + "+ 추가"). */
+    private void rebuildQuickPromptChips() {
+        if (llQuickPromptChips == null || quickPromptStore == null) return;
+        llQuickPromptChips.removeAllViews();
+        List<QuickPromptLogic.QuickPrompt> items = quickPromptStore.loadAll();
+        for (QuickPromptLogic.QuickPrompt item : items) {
+            Button chip = new Button(this);
+            chip.setAllCaps(false);
+            chip.setText(item.label);
+            chip.setTextSize(11);
+            chip.setTextColor(0xFFFFFFFF);
+            chip.setSingleLine(true);
+            chip.setMinWidth(0);
+            chip.setMinimumWidth(0);
+            chip.setBackgroundResource(R.drawable.bg_glass_chip);
+            chip.setPadding(dp(12), 0, dp(12), 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+            lp.setMarginEnd(dp(5));
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(v -> sendQuickPrompt(item));
+            chip.setOnLongClickListener(v -> {
+                confirmDeleteQuickPrompt(item);
+                return true;
+            });
+            llQuickPromptChips.addView(chip);
+        }
+
+        Button addChip = new Button(this);
+        addChip.setAllCaps(false);
+        addChip.setText("+ 추가");
+        addChip.setTextSize(11);
+        addChip.setTextColor(0xFFFFFFFF);
+        addChip.setSingleLine(true);
+        addChip.setMinWidth(0);
+        addChip.setMinimumWidth(0);
+        addChip.setBackgroundResource(R.drawable.bg_glass_chip_accent);
+        addChip.setPadding(dp(12), 0, dp(12), 0);
+        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+        addChip.setLayoutParams(addLp);
+        addChip.setOnClickListener(v -> showAddQuickPromptDialog());
+        llQuickPromptChips.addView(addChip);
+    }
+
+    private void sendQuickPrompt(QuickPromptLogic.QuickPrompt item) {
+        if (item == null) return;
+        boolean attach = QuickPromptLogic.shouldAttachPhoto(item, latestPhotoUri != null);
+        String prompt = QuickPromptLogic.promptFor(item);
+        if (prompt.isEmpty()) return;
+        sendPromptToInAppGemini(attach ? latestPhotoUri : null, prompt);
+        logAction("빠른 질문: " + item.label + (attach ? " (사진 첨부)" : ""));
+    }
+
+    private void showAddQuickPromptDialog() {
+        List<QuickPromptLogic.QuickPrompt> existing = quickPromptStore.loadAll();
+        if (existing.size() >= QuickPromptLogic.MAX_PROMPTS) {
+            Toast.makeText(this, "빠른 질문은 최대 " + QuickPromptLogic.MAX_PROMPTS + "개까지 추가할 수 있습니다.",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+
+        EditText etLabel = new EditText(this);
+        etLabel.setHint("칩 제목 (예: 설명해줘)");
+        etLabel.setSingleLine(true);
+        etLabel.setTextColor(0xFFFFFFFF);
+        etLabel.setHintTextColor(0x99FFFFFF);
+        etLabel.setBackgroundResource(R.drawable.bg_glass_input);
+        etLabel.setPadding(dp(14), dp(8), dp(14), dp(8));
+        box.addView(etLabel);
+
+        EditText etPrompt = new EditText(this);
+        etPrompt.setHint("보낼 프롬프트 (비우면 제목 그대로)");
+        etPrompt.setSingleLine(true);
+        etPrompt.setTextColor(0xFFFFFFFF);
+        etPrompt.setHintTextColor(0x99FFFFFF);
+        etPrompt.setBackgroundResource(R.drawable.bg_glass_input);
+        etPrompt.setPadding(dp(14), dp(8), dp(14), dp(8));
+        LinearLayout.LayoutParams promptLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        promptLp.topMargin = dp(8);
+        box.addView(etPrompt, promptLp);
+
+        CheckBox cbPhoto = new CheckBox(this);
+        cbPhoto.setText("최근 사진이 있으면 함께 첨부");
+        cbPhoto.setTextColor(0xE6FFFFFF);
+        cbPhoto.setTextSize(12);
+        cbPhoto.setChecked(latestPhotoUri != null);
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cbLp.topMargin = dp(6);
+        box.addView(cbPhoto, cbLp);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("빠른 질문 칩 추가")
+                .setView(box)
+                .setPositiveButton("추가", null)
+                .setNegativeButton("취소", null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String label = etLabel.getText().toString().trim();
+            String prompt = etPrompt.getText().toString().trim();
+            QuickPromptLogic.QuickPrompt created = QuickPromptLogic.createUserPrompt(
+                    label, prompt, cbPhoto.isChecked());
+            if (created == null) {
+                Toast.makeText(MainActivity.this, "칩 제목을 입력하세요.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (QuickPromptLogic.hasLabel(quickPromptStore.loadAll(), created.label)) {
+                Toast.makeText(MainActivity.this, "같은 이름의 칩이 이미 있습니다.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            QuickPromptLogic.QuickPrompt added = quickPromptStore.add(label, prompt, cbPhoto.isChecked());
+            if (added == null) {
+                Toast.makeText(MainActivity.this, "추가할 수 없습니다.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dialog.dismiss();
+            rebuildQuickPromptChips();
+            Toast.makeText(MainActivity.this, "빠른 질문 추가: " + added.label, Toast.LENGTH_SHORT).show();
+            logAction("빠른 질문 칩 추가: " + added.label);
+        }));
+        dialog.show();
+    }
+
+    private void confirmDeleteQuickPrompt(QuickPromptLogic.QuickPrompt item) {
+        if (item == null) return;
+        new AlertDialog.Builder(this)
+                .setTitle("빠른 질문 삭제")
+                .setMessage("\"" + item.label + "\" 칩을 삭제할까요?")
+                .setPositiveButton("삭제", (dialog, which) -> {
+                    quickPromptStore.deleteById(item.id);
+                    rebuildQuickPromptChips();
+                    Toast.makeText(this, "삭제됨: " + item.label, Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("취소", null)
+                .show();
+    }
+
+    /** 최근 사진 URI를 기억하고 상주 독의 썸네일 표시를 갱신한다. */
+    private void setLatestPhoto(Uri uri) {
+        latestPhotoUri = uri;
+        prefs.edit().putString(KEY_LATEST_PHOTO, uri == null ? "" : uri.toString()).apply();
+        updatePhotoThumbUi();
+    }
+
+    private void updatePhotoThumbUi() {
+        boolean hasPhoto = latestPhotoUri != null;
+        if (ivDockThumb != null) {
+            ivDockThumb.setVisibility(hasPhoto ? View.VISIBLE : View.GONE);
+            if (hasPhoto) {
+                try {
+                    ivDockThumb.setImageURI(null);
+                    ivDockThumb.setImageURI(latestPhotoUri);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        if (llPhotoThumbBar != null) {
+            llPhotoThumbBar.setVisibility(hasPhoto ? View.VISIBLE : View.GONE);
+            if (hasPhoto && ivDockThumbLarge != null) {
+                try {
+                    ivDockThumbLarge.setImageURI(null);
+                    ivDockThumbLarge.setImageURI(latestPhotoUri);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    /** 썸네일 탭: 큰 미리보기 + 다시 찍기 / 앞 설명 / 번역 / 글자 인식 / 닫기 */
+    private void showPhotoPreviewDialog() {
+        if (latestPhotoUri == null) {
+            Toast.makeText(this, "최근 사진이 없습니다. 사진을 먼저 찍어 주세요.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ImageView preview = new ImageView(this);
+        preview.setAdjustViewBounds(true);
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        preview.setBackgroundResource(R.drawable.bg_photo_thumb);
+        preview.setClipToOutline(true);
+        preview.setPadding(dp(4), dp(4), dp(4), dp(4));
+        preview.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(280)));
+        try {
+            preview.setImageURI(latestPhotoUri);
+        } catch (Exception ignored) {
+        }
+        FrameLayout container = new FrameLayout(this);
+        container.setPadding(dp(16), dp(8), dp(16), dp(4));
+        container.addView(preview);
+
+        final String[] actions = {"다시 찍기", "앞 설명", "번역", "글자 인식", "닫기"};
+        new AlertDialog.Builder(this)
+                .setTitle("최근 사진으로 질문")
+                .setView(container)
+                .setItems(actions, (dialog, which) -> {
+                    Uri photo = latestPhotoUri;
+                    if (which == 0) {
+                        capturePhoto();
+                    } else if (which == 1) {
+                        if (photo != null) sendPromptToInAppGemini(photo, GeminiBridge.PROMPT_DESCRIBE);
+                    } else if (which == 2) {
+                        if (photo != null) sendPromptToInAppGemini(photo, GeminiBridge.PROMPT_TRANSLATE);
+                    } else if (which == 3) {
+                        if (photo != null) sendPromptToInAppGemini(photo, GeminiBridge.PROMPT_RECOGNIZE);
+                    }
+                })
+                .show();
     }
 
     // ------------------------------------------------------------------ 앱 내 업데이트
@@ -1152,7 +1760,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             pendingInstallApk = null;
             proceedToInstall(apk);
         }
-        if (voiceStandbyEnabled) {
+        if (voiceStandbyEnabled || liveTranslateEnabled) {
             maybeResumeStandby(700);
         }
     }
@@ -1183,8 +1791,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             intent.putExtra(MediaStore.EXTRA_OUTPUT, latestPhotoUri);
             startActivityForResult(intent, REQ_TAKE_PHOTO);
         } catch (Exception e) {
-            latestPhotoUri = null;
             pendingVoicePrompt = null;
+            setLatestPhoto(null);
             logAction("카메라 실행 실패: " + e.getMessage());
         }
     }
@@ -1246,6 +1854,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         if (requestCode == REQ_TAKE_PHOTO) {
             if (resultCode == RESULT_OK && latestPhotoUri != null) {
                 ivPreview.setImageURI(latestPhotoUri);
+                setLatestPhoto(latestPhotoUri);
                 speak("사진을 찍었습니다.");
 
                 if (pendingVoicePrompt != null) {
@@ -1264,7 +1873,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                         getContentResolver().delete(latestPhotoUri, null, null);
                     } catch (Exception ignored) {
                     }
-                    latestPhotoUri = null;
+                    setLatestPhoto(null);
                 }
                 pendingVoicePrompt = null;
                 logAction("사진 촬영이 취소되었습니다.");
@@ -1279,9 +1888,12 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     }
 
     private void speak(String text) {
-        if (tts == null || text == null || text.isEmpty()) return;
+        if (tts == null || text == null || text.isEmpty()) {
+            if (isContinuousListeningActive() && resumed) maybeResumeStandby(600);
+            return;
+        }
         if (voiceHelper != null && voiceHelper.isListening()) {
-            // TTS 발화 동안 음성 대기 잠시 일시정지 (발화 완료 후 자동 재개)
+            // TTS 발화 동안 연속 듣기 잠시 일시정지 (발화 완료 후 자동 재개)
             voiceHelper.stopListening();
         }
         cancelStandbyResume();
@@ -1290,6 +1902,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         int result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId);
         if (result == TextToSpeech.ERROR) {
             ttsBusy = false;
+            if (isContinuousListeningActive() && resumed) maybeResumeStandby(500);
         }
     }
 
@@ -1298,7 +1911,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         mainHandler.postDelayed(() -> {
             if (tts != null && tts.isSpeaking()) return;
             ttsBusy = false;
-            if (voiceStandbyEnabled && resumed) {
+            if (isContinuousListeningActive() && resumed) {
                 maybeResumeStandby(350);
             }
         }, 150);
